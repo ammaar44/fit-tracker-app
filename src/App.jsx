@@ -1,0 +1,975 @@
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import {
+  Dumbbell, Droplets, Utensils, BarChart2, Settings, Plus, Trash2, Check, X, Flame, Award,
+  TrendingUp, Target, Repeat, StickyNote, Timer, Smile, MoreHorizontal, Sparkles, Play, Pause,
+  RotateCcw, ChevronRight, CheckSquare, Square,
+} from "lucide-react";
+import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from "recharts";
+
+const THEMES = {
+  forge: { label: "Forge", bg: "#15171C", surface: "#1E2128", surface2: "#262A33", text: "#EDEFF3", muted: "#8A8F9C", accent: "#FF6B35", accent2: "#4CC9F0", accent3: "#FFD23F", accent4: "#B18CFF", border: "#2E323C", radius: "16px", pill: "999px" },
+  vibrant: { label: "Vibrant", bg: "#FFF6F0", surface: "#FFFFFF", surface2: "#FFEDE3", text: "#2B1B12", muted: "#9C7B68", accent: "#FF4D6D", accent2: "#FFA630", accent3: "#6C5CE7", accent4: "#2FBF71", border: "#FFE1D0", radius: "16px", pill: "999px" },
+  sage: { label: "Sage", bg: "#F2F7F4", surface: "#FFFFFF", surface2: "#E7F0EA", text: "#26362E", muted: "#7C9186", accent: "#5FA98A", accent2: "#7CA8D9", accent3: "#E0A458", accent4: "#C97CA0", border: "#DCEAE1", radius: "16px", pill: "999px" },
+  mono: { label: "Mono", bg: "#FFFFFF", surface: "#FAFAFA", surface2: "#F0F0F0", text: "#111111", muted: "#767676", accent: "#111111", accent2: "#555555", accent3: "#999999", accent4: "#333333", border: "#DDDDDD", radius: "2px", pill: "2px" },
+};
+
+const DAY_KEYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const GETDAY_TO_KEY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MOODS = [
+  { emoji: "😞", label: "Awful" }, { emoji: "😕", label: "Low" }, { emoji: "😐", label: "Okay" },
+  { emoji: "🙂", label: "Good" }, { emoji: "😄", label: "Great" },
+];
+const PRIORITIES = ["Low", "Med", "High"];
+
+const DEFAULT_PLAN = {
+  Mon: { name: "Push", exercises: [{ id: "e1", name: "Bench Press", sets: 4, reps: 8 }, { id: "e2", name: "Overhead Press", sets: 3, reps: 10 }, { id: "e3", name: "Tricep Pushdown", sets: 3, reps: 12 }] },
+  Tue: { name: "Pull", exercises: [{ id: "e4", name: "Deadlift", sets: 3, reps: 5 }, { id: "e5", name: "Pull-ups", sets: 4, reps: 8 }, { id: "e6", name: "Barbell Row", sets: 3, reps: 10 }] },
+  Wed: { name: "Legs", exercises: [{ id: "e7", name: "Squat", sets: 4, reps: 8 }, { id: "e8", name: "Leg Press", sets: 3, reps: 10 }, { id: "e9", name: "Calf Raise", sets: 4, reps: 15 }] },
+  Thu: { name: "Rest", exercises: [] },
+  Fri: { name: "Push", exercises: [{ id: "e10", name: "Incline Dumbbell Press", sets: 4, reps: 10 }, { id: "e11", name: "Lateral Raise", sets: 3, reps: 12 }] },
+  Sat: { name: "Pull", exercises: [{ id: "e12", name: "Lat Pulldown", sets: 4, reps: 10 }, { id: "e13", name: "Bicep Curl", sets: 3, reps: 12 }] },
+  Sun: { name: "Rest", exercises: [] },
+};
+const DEFAULT_HABITS = [{ id: "h1", name: "Read 10 pages" }, { id: "h2", name: "Stretch" }, { id: "h3", name: "No phone before bed" }];
+
+function todayStr(offset = 0) { const d = new Date(); d.setDate(d.getDate() - offset); return d.toISOString().slice(0, 10); }
+function dayKeyFor(dateStr) { const d = new Date(dateStr + "T00:00:00"); return GETDAY_TO_KEY[d.getDay()]; }
+function niceDate(dateStr) { const d = new Date(dateStr + "T00:00:00"); return d.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" }); }
+
+import { loadJSON, saveJSON } from "./lib/storage";
+
+// The AI meal-estimate/suggest features called the Anthropic API directly from the browser,
+// which only works inside the Claude.ai artifact sandbox (it can't work in a standalone deployed
+// app — there's no way to safely hold an API key in client-side code). The feature degrades
+// gracefully (see AiEstimate/AiSuggest below, which already handle `ok: false`), so it's disabled
+// here rather than removed. If you want it working later, stand up a small serverless function
+// (e.g. a Firebase Cloud Function or Vercel Edge Function) that holds your Anthropic API key
+// server-side, and point this fetch at your own endpoint instead.
+async function askClaude(userPrompt, systemPrompt) {
+  return { ok: false, reason: "AI suggestions aren't available in this build — enter meals manually below." };
+}
+
+function extractJSON(text) {
+  if (!text) return null;
+  const cleaned = text.replace(/```json|```/g, "").trim();
+  try { return JSON.parse(cleaned); } catch (e) { /* fall through */ }
+  const objStart = cleaned.indexOf("{");
+  const arrStart = cleaned.indexOf("[");
+  let start = -1;
+  if (objStart === -1) start = arrStart;
+  else if (arrStart === -1) start = objStart;
+  else start = Math.min(objStart, arrStart);
+  if (start === -1) return null;
+  const endChar = cleaned[start] === "[" ? "]" : "}";
+  const end = cleaned.lastIndexOf(endChar);
+  if (end === -1 || end <= start) return null;
+  try { return JSON.parse(cleaned.slice(start, end + 1)); } catch (e) { return null; }
+}
+
+function Ring({ pct, color, radius, width }) {
+  const c = 2 * Math.PI * radius;
+  const clamped = Math.max(0, Math.min(1, pct));
+  return <circle cx="0" cy="0" r={radius} fill="none" stroke={color} strokeWidth={width} strokeLinecap="round"
+    strokeDasharray={`${c} ${c}`} strokeDashoffset={c * (1 - clamped)} transform="rotate(-90)" style={{ transition: "stroke-dashoffset 0.5s ease" }} />;
+}
+function TripleRings({ workoutPct, waterPct, mealPct, theme, size = 172 }) {
+  const half = size / 2;
+  return (
+    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+      <g transform={`translate(${half},${half})`}>
+        <circle r={half - 8} fill="none" stroke={theme.border} strokeWidth={10} />
+        <circle r={half - 26} fill="none" stroke={theme.border} strokeWidth={10} />
+        <circle r={half - 44} fill="none" stroke={theme.border} strokeWidth={10} />
+        <Ring pct={workoutPct} color={theme.accent} radius={half - 8} width={10} />
+        <Ring pct={waterPct} color={theme.accent2} radius={half - 26} width={10} />
+        <Ring pct={mealPct} color={theme.accent3} radius={half - 44} width={10} />
+      </g>
+    </svg>
+  );
+}
+function Card({ theme, children, style }) {
+  return <div style={{ background: theme.surface, border: `1px solid ${theme.border}`, borderRadius: theme.radius, padding: 16, ...style }}>{children}</div>;
+}
+function Pill({ active, theme, onClick, children, style }) {
+  return <button onClick={onClick} style={{
+    padding: "8px 14px", borderRadius: theme.pill, border: `1px solid ${active ? theme.accent : theme.border}`,
+    background: active ? theme.accent : "transparent", color: active ? "#fff" : theme.text,
+    fontWeight: 600, fontSize: 13, cursor: "pointer", whiteSpace: "nowrap", ...style,
+  }}>{children}</button>;
+}
+function IconBtn({ theme, onClick, children, danger, active }) {
+  return <button onClick={onClick} style={{
+    display: "flex", alignItems: "center", justifyContent: "center", width: 32, height: 32, borderRadius: 8,
+    border: `1px solid ${active ? theme.accent : theme.border}`, background: active ? theme.accent : "transparent",
+    color: danger ? "#e5484d" : active ? "#fff" : theme.muted, cursor: "pointer",
+  }}>{children}</button>;
+}
+function ProgressBar({ pct, color, theme }) {
+  const clamped = Math.max(0, Math.min(1, pct));
+  return <div style={{ width: "100%", height: 8, background: theme.surface2, borderRadius: 999, overflow: "hidden" }}>
+    <div style={{ width: `${clamped * 100}%`, height: "100%", background: color, borderRadius: 999, transition: "width 0.4s ease" }} />
+  </div>;
+}
+function SectionTitle({ theme, icon, children, right }) {
+  const Icon = icon;
+  return <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+    <div style={{ fontWeight: 700, display: "flex", alignItems: "center", gap: 6 }}>{Icon && <Icon size={16} color={theme.accent} />} {children}</div>
+    {right}
+  </div>;
+}
+const inputStyleBase = (theme) => ({ padding: "8px 10px", borderRadius: 8, border: `1px solid ${theme.border}`, background: theme.bg, color: theme.text, fontSize: 13, width: "100%" });
+
+export default function App() {
+  const [themeKey, setThemeKey] = useState("forge");
+  const [waterGoal, setWaterGoal] = useState(3000);
+  const [calorieGoal, setCalorieGoal] = useState(2200);
+  const [tab, setTab] = useState("today");
+  const [loaded, setLoaded] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [showMore, setShowMore] = useState(false);
+
+  const [plan, setPlan] = useState(DEFAULT_PLAN);
+  const date = todayStr(0);
+  const dayKey = dayKeyFor(date);
+
+  const [workoutLog, setWorkoutLog] = useState({ completed: [] });
+  const [meals, setMeals] = useState([]);
+  const [water, setWater] = useState(0);
+  const [habits, setHabits] = useState(DEFAULT_HABITS);
+  const [habitLog, setHabitLog] = useState({ completed: [] });
+  const [goals, setGoals] = useState([]);
+  const [tasks, setTasks] = useState([]);
+  const [notes, setNotes] = useState([]);
+  const [mood, setMood] = useState(null);
+  const [focusLog, setFocusLog] = useState({ sessions: 0, minutes: 0 });
+
+  const [statsRange, setStatsRange] = useState("week");
+  const [statsData, setStatsData] = useState(null);
+  const [profile, setProfile] = useState(null);
+  const [showProfileModal, setShowProfileModal] = useState(false);
+
+  const theme = THEMES[themeKey];
+
+  useEffect(() => {
+    (async () => {
+      const settings = await loadJSON("settings", null);
+      if (settings) { setThemeKey(settings.theme || "forge"); setWaterGoal(settings.waterGoal || 3000); setCalorieGoal(settings.calorieGoal || 2200); }
+      const [p, wl, m, w, hb, hl, g, tk, nt, md, fl, pr] = await Promise.all([
+        loadJSON("workout-plan", DEFAULT_PLAN),
+        loadJSON(`workout-log:${date}`, { completed: [] }),
+        loadJSON(`meals:${date}`, []),
+        loadJSON(`water:${date}`, { ml: 0 }),
+        loadJSON("habits", DEFAULT_HABITS),
+        loadJSON(`habit-log:${date}`, { completed: [] }),
+        loadJSON("goals", []),
+        loadJSON("tasks", []),
+        loadJSON("notes", []),
+        loadJSON(`mood:${date}`, null),
+        loadJSON(`focus-log:${date}`, { sessions: 0, minutes: 0 }),
+        loadJSON("profile", null),
+      ]);
+      setPlan(p); setWorkoutLog(wl); setMeals(m); setWater(w.ml || 0);
+      setHabits(hb); setHabitLog(hl); setGoals(g); setTasks(tk); setNotes(nt); setMood(md); setFocusLog(fl);
+      setProfile(pr);
+      if (!pr) setShowProfileModal(true);
+      setLoaded(true);
+    })();
+    // eslint-disable-next-line
+  }, []);
+
+  const saveProfile = (next) => { setProfile(next); saveJSON("profile", next); setShowProfileModal(false); };
+
+  const persistSettings = useCallback((next) => saveJSON("settings", { theme: themeKey, waterGoal, calorieGoal, ...next }), [themeKey, waterGoal, calorieGoal]);
+  const changeTheme = (k) => { setThemeKey(k); persistSettings({ theme: k }); };
+  const changeWaterGoal = (v) => { setWaterGoal(v); persistSettings({ waterGoal: v }); };
+  const changeCalorieGoal = (v) => { setCalorieGoal(v); persistSettings({ calorieGoal: v }); };
+
+  const todaysPlan = plan[dayKey] || { name: "Rest", exercises: [] };
+  const totalExercises = todaysPlan.exercises.length;
+  const completedCount = workoutLog.completed.filter(id => todaysPlan.exercises.some(e => e.id === id)).length;
+  const workoutPct = totalExercises === 0 ? 0 : completedCount / totalExercises;
+  const waterPct = waterGoal === 0 ? 0 : water / waterGoal;
+  const caloriesToday = meals.reduce((s, m) => s + Number(m.calories || 0), 0);
+  const mealPct = calorieGoal === 0 ? 0 : caloriesToday / calorieGoal;
+
+  const toggleExercise = (id) => {
+    const has = workoutLog.completed.includes(id);
+    const next = { completed: has ? workoutLog.completed.filter(x => x !== id) : [...workoutLog.completed, id] };
+    setWorkoutLog(next); saveJSON(`workout-log:${date}`, next);
+  };
+  const addWater = (amt) => { const next = Math.max(0, water + amt); setWater(next); saveJSON(`water:${date}`, { ml: next }); };
+  const resetWater = () => { setWater(0); saveJSON(`water:${date}`, { ml: 0 }); };
+  const addMeal = (meal) => { const next = [...meals, { id: `m${Date.now()}`, ...meal }]; setMeals(next); saveJSON(`meals:${date}`, next); };
+  const deleteMeal = (id) => { const next = meals.filter(m => m.id !== id); setMeals(next); saveJSON(`meals:${date}`, next); };
+  const savePlan = (next) => { setPlan(next); saveJSON("workout-plan", next); };
+
+  const toggleHabit = (id) => {
+    const has = habitLog.completed.includes(id);
+    const next = { completed: has ? habitLog.completed.filter(x => x !== id) : [...habitLog.completed, id] };
+    setHabitLog(next); saveJSON(`habit-log:${date}`, next);
+  };
+  const addHabit = (name) => { const next = [...habits, { id: `h${Date.now()}`, name }]; setHabits(next); saveJSON("habits", next); };
+  const deleteHabit = (id) => {
+    const next = habits.filter(h => h.id !== id); setHabits(next); saveJSON("habits", next);
+    const nl = { completed: habitLog.completed.filter(x => x !== id) }; setHabitLog(nl); saveJSON(`habit-log:${date}`, nl);
+  };
+
+  const addGoal = (goal) => { const next = [...goals, { id: `g${Date.now()}`, current: 0, ...goal }]; setGoals(next); saveJSON("goals", next); };
+  const updateGoal = (id, updates) => { const next = goals.map(g => g.id === id ? { ...g, ...updates } : g); setGoals(next); saveJSON("goals", next); };
+  const deleteGoal = (id) => { const next = goals.filter(g => g.id !== id); setGoals(next); saveJSON("goals", next); };
+
+  const addTask = (text, priority) => { const next = [{ id: `t${Date.now()}`, text, priority, done: false }, ...tasks]; setTasks(next); saveJSON("tasks", next); };
+  const toggleTask = (id) => { const next = tasks.map(t => t.id === id ? { ...t, done: !t.done } : t); setTasks(next); saveJSON("tasks", next); };
+  const cycleTaskPriority = (id) => { const next = tasks.map(t => { if (t.id !== id) return t; const i = PRIORITIES.indexOf(t.priority); return { ...t, priority: PRIORITIES[(i + 1) % 3] }; }); setTasks(next); saveJSON("tasks", next); };
+  const deleteTask = (id) => { const next = tasks.filter(t => t.id !== id); setTasks(next); saveJSON("tasks", next); };
+
+  const addNote = (title, content) => { const next = [{ id: `n${Date.now()}`, title, content, updatedAt: Date.now() }, ...notes]; setNotes(next); saveJSON("notes", next); };
+  const updateNote = (id, updates) => { const next = notes.map(n => n.id === id ? { ...n, ...updates, updatedAt: Date.now() } : n); setNotes(next); saveJSON("notes", next); };
+  const deleteNote = (id) => { const next = notes.filter(n => n.id !== id); setNotes(next); saveJSON("notes", next); };
+
+  const saveMood = (emoji, note) => { const next = { emoji, note }; setMood(next); saveJSON(`mood:${date}`, next); };
+  const logFocusSession = (minutes) => { const next = { sessions: focusLog.sessions + 1, minutes: focusLog.minutes + minutes }; setFocusLog(next); saveJSON(`focus-log:${date}`, next); };
+
+  const loadStats = useCallback(async (range) => {
+    const days = range === "week" ? 7 : 30;
+    const rows = [];
+    for (let i = days - 1; i >= 0; i--) {
+      const ds = todayStr(i);
+      const dk = dayKeyFor(ds);
+      const dayPlan = plan[dk] || { exercises: [] };
+      const [w, m, wl, hl, fl] = await Promise.all([
+        loadJSON(`water:${ds}`, { ml: 0 }), loadJSON(`meals:${ds}`, []), loadJSON(`workout-log:${ds}`, { completed: [] }),
+        loadJSON(`habit-log:${ds}`, { completed: [] }), loadJSON(`focus-log:${ds}`, { sessions: 0, minutes: 0 }),
+      ]);
+      const totalEx = dayPlan.exercises.length;
+      const doneEx = wl.completed.filter(id => dayPlan.exercises.some(e => e.id === id)).length;
+      const wPct = totalEx === 0 ? null : doneEx / totalEx;
+      const cals = m.reduce((s, mm) => s + Number(mm.calories || 0), 0);
+      const habitPct = habits.length === 0 ? 0 : hl.completed.length / habits.length;
+      rows.push({
+        date: ds, label: new Date(ds + "T00:00:00").toLocaleDateString(undefined, { weekday: "short" }),
+        shortLabel: new Date(ds + "T00:00:00").getDate(),
+        workoutPct: wPct === null ? 0 : Math.round(wPct * 100), isRest: totalEx === 0,
+        waterMl: w.ml || 0, calories: cals, habitPct: Math.round(habitPct * 100), focusMin: fl.minutes || 0,
+      });
+    }
+    return rows;
+  }, [plan, habits]);
+
+  useEffect(() => { if (!loaded) return; (async () => setStatsData(await loadStats(statsRange)))(); }, [loaded, statsRange, loadStats]);
+
+  const streak = useMemo(() => {
+    if (!statsData) return 0;
+    let s = 0;
+    for (let i = statsData.length - 1; i >= 0; i--) { const r = statsData[i]; if (r.isRest) continue; if (r.workoutPct >= 100) s++; else break; }
+    return s;
+  }, [statsData]);
+
+  if (!loaded) {
+    return <div style={{ minHeight: 500, display: "flex", alignItems: "center", justifyContent: "center", background: theme.bg, color: theme.text, fontFamily: "Inter, sans-serif" }}>Loading your tracker…</div>;
+  }
+
+  const NAV_ITEMS = [
+    { key: "today", icon: Award, label: "Today" }, { key: "train", icon: Dumbbell, label: "Train" },
+    { key: "fuel", icon: Utensils, label: "Fuel" }, { key: "habits", icon: Repeat, label: "Habits" },
+    { key: "goals", icon: Target, label: "Goals" }, { key: "tasks", icon: CheckSquare, label: "Tasks" },
+    { key: "notes", icon: StickyNote, label: "Notes" }, { key: "focus", icon: Timer, label: "Focus" },
+    { key: "mood", icon: Smile, label: "Mood" }, { key: "stats", icon: BarChart2, label: "Stats" },
+  ];
+
+  return (
+    <div style={{ background: theme.bg, color: theme.text, fontFamily: "Inter, sans-serif", minHeight: 600, maxWidth: 720, margin: "0 auto", position: "relative" }}>
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap');
+        * { box-sizing: border-box; font-family: inherit; }
+        .sg { font-family: 'Space Grotesk', sans-serif; }
+        input, select, textarea { font-family: 'Inter', sans-serif; }
+        ::-webkit-scrollbar { display: none; }
+      `}</style>
+
+      <div style={{ display: "flex", alignItems: "stretch" }}>
+        {/* Left sidebar nav */}
+        <div style={{ width: 76, flexShrink: 0, background: theme.surface, borderRight: `1px solid ${theme.border}`, display: "flex", flexDirection: "column", alignItems: "center", gap: 4, padding: "16px 6px", position: "sticky", top: 0, alignSelf: "flex-start", minHeight: 600 }}>
+          {NAV_ITEMS.map(item => {
+            const Icon = item.icon; const active = tab === item.key;
+            return (
+              <button key={item.key} onClick={() => setTab(item.key)} style={{
+                width: "100%", background: active ? theme.surface2 : "transparent", border: "none", borderRadius: 10,
+                display: "flex", flexDirection: "column", alignItems: "center", gap: 3, padding: "9px 2px", cursor: "pointer",
+                color: active ? theme.accent : theme.muted,
+              }}>
+                <Icon size={18} />
+                <span style={{ fontSize: 9, fontWeight: 600 }}>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Main content */}
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ padding: "20px 18px 12px", display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+            <div>
+              <div style={{ fontSize: 12, color: theme.muted, fontWeight: 600, letterSpacing: 0.5, textTransform: "uppercase" }}>{niceDate(date)}</div>
+              <div className="sg" style={{ fontSize: 22, fontWeight: 700, marginTop: 2 }}>{profile?.name ? `Hey ${profile.name.split(" ")[0]} — ` : ""}{todaysPlan.name} Day</div>
+            </div>
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              {streak > 0 && <div style={{ display: "flex", alignItems: "center", gap: 4, background: theme.surface2, padding: "6px 10px", borderRadius: theme.pill, fontSize: 12, fontWeight: 700 }}><Flame size={14} color={theme.accent} /> {streak}</div>}
+              <IconBtn theme={theme} onClick={() => setShowSettings(true)}><Settings size={16} /></IconBtn>
+            </div>
+          </div>
+
+          <div style={{ padding: "0 18px 24px" }}>
+            {tab === "today" && (
+              <TodayTab theme={theme} todaysPlan={todaysPlan} workoutLog={workoutLog} toggleExercise={toggleExercise}
+                workoutPct={workoutPct} waterPct={waterPct} mealPct={mealPct}
+                habits={habits} habitLog={habitLog} toggleHabit={toggleHabit}
+                tasks={tasks} toggleTask={toggleTask}
+                mood={mood} saveMood={saveMood}
+                goToTab={setTab} />
+            )}
+            {tab === "train" && <WorkoutsTab theme={theme} plan={plan} savePlan={savePlan} dayKey={dayKey} />}
+            {tab === "fuel" && (
+              <FuelTab theme={theme} meals={meals} addMeal={addMeal} deleteMeal={deleteMeal} caloriesToday={caloriesToday} calorieGoal={calorieGoal}
+                water={water} waterGoal={waterGoal} addWater={addWater} resetWater={resetWater} />
+            )}
+            {tab === "stats" && <StatsTab theme={theme} statsRange={statsRange} setStatsRange={setStatsRange} statsData={statsData} streak={streak} calorieGoal={calorieGoal} waterGoal={waterGoal} />}
+            {tab === "habits" && <HabitsTab theme={theme} habits={habits} habitLog={habitLog} toggleHabit={toggleHabit} addHabit={addHabit} deleteHabit={deleteHabit} />}
+            {tab === "goals" && <GoalsTab theme={theme} goals={goals} addGoal={addGoal} updateGoal={updateGoal} deleteGoal={deleteGoal} />}
+            {tab === "tasks" && <TasksTab theme={theme} tasks={tasks} addTask={addTask} toggleTask={toggleTask} cycleTaskPriority={cycleTaskPriority} deleteTask={deleteTask} />}
+            {tab === "notes" && <NotesTab theme={theme} notes={notes} addNote={addNote} updateNote={updateNote} deleteNote={deleteNote} />}
+            {tab === "focus" && <FocusTab theme={theme} focusLog={focusLog} logFocusSession={logFocusSession} />}
+            {tab === "mood" && <MoodTab theme={theme} mood={mood} saveMood={saveMood} />}
+          </div>
+        </div>
+      </div>
+
+      {showSettings && (
+        <SettingsPanel theme={theme} themeKey={themeKey} changeTheme={changeTheme} waterGoal={waterGoal} changeWaterGoal={changeWaterGoal}
+          calorieGoal={calorieGoal} changeCalorieGoal={changeCalorieGoal} profile={profile} onEditProfile={() => setShowProfileModal(true)} onClose={() => setShowSettings(false)} />
+      )}
+
+      {showProfileModal && (
+        <ProfileModal theme={theme} profile={profile} onSave={saveProfile} onSkip={() => setShowProfileModal(false)} />
+      )}
+    </div>
+  );
+}
+
+/* ---------- PROFILE ---------- */
+function ProfileModal({ theme, profile, onSave, onSkip }) {
+  const [name, setName] = useState(profile?.name || "");
+  const [dob, setDob] = useState(profile?.dob || "");
+  const [height, setHeight] = useState(profile?.heightCm || "");
+  const [weight, setWeight] = useState(profile?.weightKg || "");
+  const inputStyle = inputStyleBase(theme);
+  return (
+    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.55)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 30, padding: 16 }}>
+      <div style={{ background: theme.surface, borderRadius: theme.radius, padding: 22, border: `1px solid ${theme.border}`, maxWidth: 360, width: "100%" }}>
+        <div style={{ fontWeight: 700, fontSize: 17, marginBottom: 4 }}>Set up your profile</div>
+        <div style={{ fontSize: 12, color: theme.muted, marginBottom: 16 }}>This helps personalize your tracker. You can edit or skip this anytime from Settings.</div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <div>
+            <div style={{ fontSize: 11, fontWeight: 700, color: theme.muted, marginBottom: 4 }}>Name</div>
+            <input style={inputStyle} value={name} onChange={e => setName(e.target.value)} placeholder="Your name" />
+          </div>
+          <div>
+            <div style={{ fontSize: 11, fontWeight: 700, color: theme.muted, marginBottom: 4 }}>Date of birth</div>
+            <input style={inputStyle} type="date" value={dob} onChange={e => setDob(e.target.value)} />
+          </div>
+          <div style={{ display: "flex", gap: 10 }}>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: theme.muted, marginBottom: 4 }}>Height (cm)</div>
+              <input style={inputStyle} type="number" value={height} onChange={e => setHeight(e.target.value)} placeholder="175" />
+            </div>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: theme.muted, marginBottom: 4 }}>Weight (kg)</div>
+              <input style={inputStyle} type="number" value={weight} onChange={e => setWeight(e.target.value)} placeholder="70" />
+            </div>
+          </div>
+        </div>
+        <div style={{ display: "flex", gap: 8, marginTop: 18 }}>
+          <button onClick={onSkip} style={{ padding: "10px 14px", borderRadius: 8, border: `1px solid ${theme.border}`, background: "transparent", color: theme.muted, fontSize: 13, cursor: "pointer" }}>Skip</button>
+          <button disabled={!name} onClick={() => onSave({ name, dob, heightCm: Number(height) || null, weightKg: Number(weight) || null })} style={{ flex: 1, padding: "10px", borderRadius: 8, border: "none", background: theme.accent, color: "#fff", fontWeight: 700, fontSize: 13, cursor: name ? "pointer" : "not-allowed", opacity: name ? 1 : 0.5 }}>Save profile</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- TODAY ---------- */
+function TodayTab({ theme, todaysPlan, workoutLog, toggleExercise, workoutPct, waterPct, mealPct, habits, habitLog, toggleHabit, tasks, toggleTask, mood, saveMood, goToTab }) {
+  const openTasks = tasks.filter(t => !t.done).slice(0, 4);
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingTop: 4 }}>
+      <div style={{ display: "flex", justifyContent: "center", padding: "8px 0" }}><TripleRings workoutPct={workoutPct} waterPct={waterPct} mealPct={mealPct} theme={theme} /></div>
+      <div style={{ display: "flex", justifyContent: "center", gap: 16, fontSize: 11, color: theme.muted, marginTop: -8 }}>
+        <span><span style={{ color: theme.accent }}>●</span> Workout</span><span><span style={{ color: theme.accent2 }}>●</span> Water</span><span><span style={{ color: theme.accent3 }}>●</span> Meals</span>
+      </div>
+
+      <Card theme={theme}>
+        <SectionTitle theme={theme} icon={Smile}>Mood check-in</SectionTitle>
+        <div style={{ display: "flex", justifyContent: "space-between" }}>
+          {MOODS.map(m => (
+            <button key={m.emoji} onClick={() => saveMood(m.emoji, mood?.note || "")} style={{
+              fontSize: 24, background: mood?.emoji === m.emoji ? theme.surface2 : "transparent",
+              border: mood?.emoji === m.emoji ? `1.5px solid ${theme.accent}` : "1.5px solid transparent",
+              borderRadius: 12, padding: "4px 8px", cursor: "pointer",
+            }}>{m.emoji}</button>
+          ))}
+        </div>
+      </Card>
+
+      <Card theme={theme}>
+        <SectionTitle theme={theme} icon={Dumbbell} right={<span style={{ fontSize: 12, color: theme.muted }}>{workoutLog.completed.filter(id => todaysPlan.exercises.some(e => e.id === id)).length}/{todaysPlan.exercises.length}</span>}>{todaysPlan.name}</SectionTitle>
+        {todaysPlan.exercises.length === 0 ? <div style={{ fontSize: 13, color: theme.muted }}>Rest day — recover up. 💪</div> : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {todaysPlan.exercises.map(ex => {
+              const done = workoutLog.completed.includes(ex.id);
+              return <div key={ex.id} onClick={() => toggleExercise(ex.id)} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", cursor: "pointer", padding: "8px 10px", borderRadius: 10, background: done ? theme.surface2 : "transparent" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <div style={{ width: 20, height: 20, borderRadius: 6, border: `1.5px solid ${done ? theme.accent : theme.border}`, background: done ? theme.accent : "transparent", display: "flex", alignItems: "center", justifyContent: "center" }}>{done && <Check size={13} color="#fff" />}</div>
+                  <span style={{ fontSize: 14, textDecoration: done ? "line-through" : "none", color: done ? theme.muted : theme.text }}>{ex.name}</span>
+                </div>
+                <span style={{ fontSize: 12, color: theme.muted }}>{ex.sets}×{ex.reps}</span>
+              </div>;
+            })}
+          </div>
+        )}
+      </Card>
+
+      <Card theme={theme}>
+        <SectionTitle theme={theme} icon={Repeat} right={<span style={{ fontSize: 12, color: theme.muted }}>{habitLog.completed.length}/{habits.length}</span>}>Habits</SectionTitle>
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          {habits.map(h => {
+            const done = habitLog.completed.includes(h.id);
+            return <div key={h.id} onClick={() => toggleHabit(h.id)} style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer", padding: "6px 4px" }}>
+              <div style={{ width: 18, height: 18, borderRadius: 5, border: `1.5px solid ${done ? theme.accent : theme.border}`, background: done ? theme.accent : "transparent", display: "flex", alignItems: "center", justifyContent: "center" }}>{done && <Check size={12} color="#fff" />}</div>
+              <span style={{ fontSize: 13, textDecoration: done ? "line-through" : "none", color: done ? theme.muted : theme.text }}>{h.name}</span>
+            </div>;
+          })}
+        </div>
+      </Card>
+
+      {openTasks.length > 0 && (
+        <Card theme={theme}>
+          <SectionTitle theme={theme} icon={CheckSquare} right={<button onClick={() => goToTab("tasks")} style={{ background: "none", border: "none", color: theme.accent, fontSize: 12, fontWeight: 700, cursor: "pointer" }}>View all</button>}>Tasks</SectionTitle>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            {openTasks.map(t => (
+              <div key={t.id} onClick={() => toggleTask(t.id)} style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer", padding: "6px 4px" }}>
+                <Square size={16} color={theme.muted} />
+                <span style={{ fontSize: 13 }}>{t.text}</span>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      <div style={{ display: "flex", gap: 10 }}>
+        <button onClick={() => goToTab("focus")} style={{ flex: 1, ...navCardStyle(theme) }}><Timer size={16} color={theme.accent} /> Focus</button>
+        <button onClick={() => goToTab("notes")} style={{ flex: 1, ...navCardStyle(theme) }}><StickyNote size={16} color={theme.accent} /> Notes</button>
+        <button onClick={() => goToTab("goals")} style={{ flex: 1, ...navCardStyle(theme) }}><Target size={16} color={theme.accent} /> Goals</button>
+      </div>
+    </div>
+  );
+}
+function navCardStyle(theme) {
+  return { display: "flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "12px 6px", borderRadius: theme.radius, background: theme.surface, border: `1px solid ${theme.border}`, color: theme.text, fontSize: 12, fontWeight: 600, cursor: "pointer" };
+}
+
+/* ---------- TRAIN ---------- */
+function WorkoutsTab({ theme, plan, savePlan, dayKey }) {
+  const [selDay, setSelDay] = useState(dayKey);
+  const dayPlan = plan[selDay] || { name: "", exercises: [] };
+  const [name, setName] = useState(dayPlan.name);
+  useEffect(() => { setName((plan[selDay] || { name: "" }).name); }, [selDay, plan]);
+  const updateDay = (updates) => savePlan({ ...plan, [selDay]: { ...plan[selDay], ...updates } });
+  const addExercise = () => updateDay({ exercises: [...(plan[selDay]?.exercises || []), { id: `e${Date.now()}`, name: "New Exercise", sets: 3, reps: 10 }] });
+  const updateExercise = (id, field, value) => updateDay({ exercises: (plan[selDay]?.exercises || []).map(e => e.id === id ? { ...e, [field]: value } : e) });
+  const removeExercise = (id) => updateDay({ exercises: (plan[selDay]?.exercises || []).filter(e => e.id !== id) });
+  const inputStyle = inputStyleBase(theme);
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingTop: 4 }}>
+      <div style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 4 }}>{DAY_KEYS.map(d => <Pill key={d} theme={theme} active={selDay === d} onClick={() => setSelDay(d)}>{d}</Pill>)}</div>
+      <Card theme={theme}>
+        <input style={{ ...inputStyle, width: "100%", fontWeight: 700, fontSize: 16, marginBottom: 12 }} value={name} onChange={e => setName(e.target.value)} onBlur={() => updateDay({ name })} placeholder="Plan name e.g. Push, Pull, Legs, Rest" />
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {dayPlan.exercises.map(ex => (
+            <div key={ex.id} style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <input style={{ ...inputStyle, flex: 1 }} value={ex.name} onChange={e => updateExercise(ex.id, "name", e.target.value)} />
+              <input style={{ ...inputStyle, width: 44 }} type="number" value={ex.sets} onChange={e => updateExercise(ex.id, "sets", Number(e.target.value))} />
+              <span style={{ color: theme.muted, fontSize: 12 }}>×</span>
+              <input style={{ ...inputStyle, width: 44 }} type="number" value={ex.reps} onChange={e => updateExercise(ex.id, "reps", Number(e.target.value))} />
+              <IconBtn theme={theme} danger onClick={() => removeExercise(ex.id)}><Trash2 size={12} /></IconBtn>
+            </div>
+          ))}
+        </div>
+        <button onClick={addExercise} style={dashedBtn(theme)}><Plus size={14} /> Add exercise</button>
+      </Card>
+      <div style={{ fontSize: 12, color: theme.muted, textAlign: "center" }}>Build any split you like — bro split, PPL, upper/lower, whatever fits your week.</div>
+    </div>
+  );
+}
+function dashedBtn(theme) { return { marginTop: 12, width: "100%", padding: "9px", borderRadius: 10, border: `1px dashed ${theme.border}`, background: "transparent", color: theme.muted, fontSize: 13, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }; }
+
+/* ---------- FUEL (meals + water + AI) ---------- */
+function FuelTab({ theme, meals, addMeal, deleteMeal, caloriesToday, calorieGoal, water, waterGoal, addWater, resetWater }) {
+  const [aiMode, setAiMode] = useState(null);
+  const [custom, setCustom] = useState("");
+  const glasses = Math.round(waterGoal / 250);
+  const filled = Math.round(water / 250);
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingTop: 4 }}>
+      <div style={{ display: "flex", gap: 10 }}>
+        <Card theme={theme} style={{ flex: 1, textAlign: "center" }}>
+          <Utensils size={16} color={theme.accent3} style={{ marginBottom: 4 }} />
+          <div className="sg" style={{ fontSize: 18, fontWeight: 700 }}>{caloriesToday}<span style={{ fontSize: 11, color: theme.muted, fontWeight: 500 }}> /{calorieGoal}</span></div>
+          <div style={{ marginTop: 6 }}><ProgressBar pct={calorieGoal ? caloriesToday / calorieGoal : 0} color={theme.accent3} theme={theme} /></div>
+        </Card>
+        <Card theme={theme} style={{ flex: 1, textAlign: "center" }}>
+          <Droplets size={16} color={theme.accent2} style={{ marginBottom: 4 }} />
+          <div className="sg" style={{ fontSize: 18, fontWeight: 700 }}>{water}<span style={{ fontSize: 11, color: theme.muted, fontWeight: 500 }}> /{waterGoal}</span></div>
+          <div style={{ marginTop: 6 }}><ProgressBar pct={waterGoal ? water / waterGoal : 0} color={theme.accent2} theme={theme} /></div>
+        </Card>
+      </div>
+
+      <Card theme={theme}>
+        <SectionTitle theme={theme} icon={Droplets}>Water</SectionTitle>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>{Array.from({ length: glasses }).map((_, i) => <Droplets key={i} size={18} color={i < filled ? theme.accent2 : theme.border} fill={i < filled ? theme.accent2 : "none"} />)}</div>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>{[100, 250, 500, 1000].map(amt => <Pill key={amt} theme={theme} onClick={() => addWater(amt)}>+{amt}ml</Pill>)}</div>
+        <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+          <input type="number" placeholder="Custom ml" value={custom} onChange={e => setCustom(e.target.value)} style={inputStyleBase(theme)} />
+          <button onClick={() => { if (custom) { addWater(Number(custom)); setCustom(""); } }} style={{ padding: "9px 16px", borderRadius: 8, border: "none", background: theme.accent2, color: "#fff", fontWeight: 600, fontSize: 13, cursor: "pointer", whiteSpace: "nowrap" }}>Add</button>
+        </div>
+        <button onClick={resetWater} style={{ marginTop: 8, background: "none", border: "none", color: theme.muted, fontSize: 12, cursor: "pointer", textDecoration: "underline" }}>Reset today</button>
+      </Card>
+
+      <Card theme={theme}>
+        <SectionTitle theme={theme} icon={Utensils} right={
+          <div style={{ display: "flex", gap: 6 }}>
+            <Pill theme={theme} active={aiMode === "estimate"} onClick={() => setAiMode(aiMode === "estimate" ? null : "estimate")} style={{ padding: "5px 10px", fontSize: 11 }}><Sparkles size={11} style={{ marginRight: 3, display: "inline" }} />Estimate</Pill>
+            <Pill theme={theme} active={aiMode === "suggest"} onClick={() => setAiMode(aiMode === "suggest" ? null : "suggest")} style={{ padding: "5px 10px", fontSize: 11 }}><Sparkles size={11} style={{ marginRight: 3, display: "inline" }} />Suggest</Pill>
+          </div>
+        }>Meals</SectionTitle>
+
+        {aiMode === "estimate" && <AiEstimate theme={theme} onAdd={(m) => { addMeal(m); setAiMode(null); }} />}
+        {aiMode === "suggest" && <AiSuggest theme={theme} caloriesToday={caloriesToday} calorieGoal={calorieGoal} onAdd={(m) => addMeal(m)} />}
+
+        <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: aiMode ? 14 : 0 }}>
+          {meals.map(m => (
+            <div key={m.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 13, padding: "4px 0" }}>
+              <div>
+                <div>{m.name} <span style={{ color: theme.muted, fontSize: 11 }}>({m.type})</span></div>
+                {(m.protein_g || m.carbs_g || m.fat_g) ? <div style={{ fontSize: 10, color: theme.muted }}>P{m.protein_g || 0} · C{m.carbs_g || 0} · F{m.fat_g || 0}</div> : null}
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span style={{ color: theme.muted }}>{m.calories} kcal</span>
+                <IconBtn theme={theme} danger onClick={() => deleteMeal(m.id)}><Trash2 size={12} /></IconBtn>
+              </div>
+            </div>
+          ))}
+        </div>
+        {!aiMode && <QuickAddMeal theme={theme} onAdd={addMeal} />}
+      </Card>
+    </div>
+  );
+}
+
+function QuickAddMeal({ theme, onAdd }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState(""); const [type, setType] = useState("Breakfast"); const [calories, setCalories] = useState("");
+  const inputStyle = inputStyleBase(theme);
+  if (!open) return <button onClick={() => setOpen(true)} style={dashedBtn(theme)}><Plus size={14} /> Add meal manually</button>;
+  return (
+    <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+      <input style={inputStyle} placeholder="Meal name" value={name} onChange={e => setName(e.target.value)} />
+      <div style={{ display: "flex", gap: 8 }}>
+        <select style={inputStyle} value={type} onChange={e => setType(e.target.value)}>{["Breakfast", "Lunch", "Dinner", "Snack"].map(t => <option key={t}>{t}</option>)}</select>
+        <input style={inputStyle} type="number" placeholder="kcal" value={calories} onChange={e => setCalories(e.target.value)} />
+      </div>
+      <div style={{ display: "flex", gap: 8 }}>
+        <button disabled={!name} onClick={() => { onAdd({ name, type, calories: Number(calories) || 0 }); setName(""); setCalories(""); setOpen(false); }} style={{ flex: 1, padding: "9px", borderRadius: 8, border: "none", background: theme.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: name ? "pointer" : "not-allowed", opacity: name ? 1 : 0.5 }}>Add</button>
+        <button onClick={() => setOpen(false)} style={{ padding: "9px 14px", borderRadius: 8, border: `1px solid ${theme.border}`, background: "transparent", color: theme.muted, fontSize: 13, cursor: "pointer" }}>Cancel</button>
+      </div>
+    </div>
+  );
+}
+
+function AiEstimate({ theme, onAdd }) {
+  const [desc, setDesc] = useState(""); const [type, setType] = useState("Breakfast");
+  const [loading, setLoading] = useState(false); const [result, setResult] = useState(null); const [error, setError] = useState(null);
+  const inputStyle = inputStyleBase(theme);
+  const run = async () => {
+    if (!desc) return;
+    setLoading(true); setError(null); setResult(null);
+    const res = await askClaude(desc, "You are a nutrition estimator. Given a short meal description, respond with ONLY a JSON object, no markdown, no explanation, no extra text: {\"name\": string, \"calories\": integer, \"protein_g\": integer, \"carbs_g\": integer, \"fat_g\": integer}. Give a reasonable estimate for a typical single serving.");
+    setLoading(false);
+    if (!res.ok) { setError(res.reason); return; }
+    const parsed = extractJSON(res.text);
+    if (!parsed) { setError("Couldn't read the AI's response — try rewording."); return; }
+    setResult(parsed);
+  };
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 4 }}>
+      <textarea style={{ ...inputStyle, minHeight: 60, resize: "vertical" }} placeholder="Describe your meal, e.g. 'grilled chicken breast, rice, broccoli'" value={desc} onChange={e => setDesc(e.target.value)} />
+      <div style={{ display: "flex", gap: 8 }}>
+        <select style={inputStyle} value={type} onChange={e => setType(e.target.value)}>{["Breakfast", "Lunch", "Dinner", "Snack"].map(t => <option key={t}>{t}</option>)}</select>
+        <button onClick={run} disabled={!desc || loading} style={{ padding: "9px 14px", borderRadius: 8, border: "none", background: theme.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: desc ? "pointer" : "not-allowed", whiteSpace: "nowrap", opacity: desc ? 1 : 0.5 }}>{loading ? "…" : "Estimate"}</button>
+      </div>
+      {error && <div style={{ fontSize: 12, color: "#e5484d" }}>{error}</div>}
+      {result && (
+        <div style={{ background: theme.surface2, borderRadius: 10, padding: 10, fontSize: 13 }}>
+          <div style={{ fontWeight: 700, marginBottom: 4 }}>{result.name}</div>
+          <div style={{ color: theme.muted, fontSize: 12, marginBottom: 8 }}>{result.calories} kcal · P{result.protein_g} · C{result.carbs_g} · F{result.fat_g}</div>
+          <button onClick={() => onAdd({ name: result.name, type, calories: result.calories, protein_g: result.protein_g, carbs_g: result.carbs_g, fat_g: result.fat_g })} style={{ width: "100%", padding: "8px", borderRadius: 8, border: "none", background: theme.accent, color: "#fff", fontWeight: 600, fontSize: 12, cursor: "pointer" }}>Add to log</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AiSuggest({ theme, caloriesToday, calorieGoal, onAdd }) {
+  const [type, setType] = useState("Lunch"); const [loading, setLoading] = useState(false); const [ideas, setIdeas] = useState(null); const [error, setError] = useState(null);
+  const remaining = Math.max(calorieGoal - caloriesToday, 0);
+  const run = async () => {
+    setLoading(true); setError(null); setIdeas(null);
+    const res = await askClaude(
+      `Suggest 3 ${type.toLowerCase()} ideas that fit within about ${remaining} kcal remaining for today (daily goal ${calorieGoal} kcal).`,
+      "You are a nutrition assistant. Respond with ONLY a JSON array (no markdown, no extra text) of exactly 3 objects: {\"name\": string, \"calories\": integer, \"protein_g\": integer, \"carbs_g\": integer, \"fat_g\": integer, \"note\": short string under 12 words}."
+    );
+    setLoading(false);
+    if (!res.ok) { setError(res.reason); return; }
+    const parsed = extractJSON(res.text);
+    if (!parsed) { setError("Couldn't read the AI's response — try again."); return; }
+    setIdeas(parsed);
+  };
+  const inputStyle = inputStyleBase(theme);
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 4 }}>
+      <div style={{ display: "flex", gap: 8 }}>
+        <select style={inputStyle} value={type} onChange={e => setType(e.target.value)}>{["Breakfast", "Lunch", "Dinner", "Snack"].map(t => <option key={t}>{t}</option>)}</select>
+        <button onClick={run} disabled={loading} style={{ padding: "9px 14px", borderRadius: 8, border: "none", background: theme.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: "pointer", whiteSpace: "nowrap" }}>{loading ? "…" : "Suggest"}</button>
+      </div>
+      {error && <div style={{ fontSize: 12, color: "#e5484d" }}>{error}</div>}
+      {ideas && ideas.map((idea, i) => (
+        <div key={i} style={{ background: theme.surface2, borderRadius: 10, padding: 10, fontSize: 13 }}>
+          <div style={{ fontWeight: 700 }}>{idea.name}</div>
+          <div style={{ color: theme.muted, fontSize: 12, margin: "2px 0 6px" }}>{idea.calories} kcal · P{idea.protein_g} · C{idea.carbs_g} · F{idea.fat_g} — {idea.note}</div>
+          <button onClick={() => onAdd({ name: idea.name, type, calories: idea.calories, protein_g: idea.protein_g, carbs_g: idea.carbs_g, fat_g: idea.fat_g })} style={{ width: "100%", padding: "7px", borderRadius: 8, border: "none", background: theme.accent, color: "#fff", fontWeight: 600, fontSize: 12, cursor: "pointer" }}>Add to log</button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* ---------- HABITS ---------- */
+function HabitsTab({ theme, habits, habitLog, toggleHabit, addHabit, deleteHabit }) {
+  const [name, setName] = useState("");
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingTop: 4 }}>
+      <Card theme={theme}>
+        <SectionTitle theme={theme} icon={Repeat} right={<span style={{ fontSize: 12, color: theme.muted }}>{habitLog.completed.length}/{habits.length} today</span>}>Daily habits</SectionTitle>
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {habits.map(h => {
+            const done = habitLog.completed.includes(h.id);
+            return <div key={h.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 4px" }}>
+              <div onClick={() => toggleHabit(h.id)} style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}>
+                <div style={{ width: 20, height: 20, borderRadius: 6, border: `1.5px solid ${done ? theme.accent : theme.border}`, background: done ? theme.accent : "transparent", display: "flex", alignItems: "center", justifyContent: "center" }}>{done && <Check size={13} color="#fff" />}</div>
+                <span style={{ fontSize: 14, textDecoration: done ? "line-through" : "none", color: done ? theme.muted : theme.text }}>{h.name}</span>
+              </div>
+              <IconBtn theme={theme} danger onClick={() => deleteHabit(h.id)}><Trash2 size={12} /></IconBtn>
+            </div>;
+          })}
+        </div>
+        <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+          <input style={inputStyleBase(theme)} placeholder="New habit e.g. Drink water first thing" value={name} onChange={e => setName(e.target.value)} />
+          <button disabled={!name} onClick={() => { addHabit(name); setName(""); }} style={{ padding: "9px 14px", borderRadius: 8, border: "none", background: theme.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: name ? "pointer" : "not-allowed", opacity: name ? 1 : 0.5 }}>Add</button>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+/* ---------- GOALS ---------- */
+function GoalsTab({ theme, goals, addGoal, updateGoal, deleteGoal }) {
+  const [title, setTitle] = useState(""); const [target, setTarget] = useState(""); const [unit, setUnit] = useState("");
+  const inputStyle = inputStyleBase(theme);
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingTop: 4 }}>
+      {goals.map(g => {
+        const pct = g.target ? Math.min(1, g.current / g.target) : 0;
+        const done = g.current >= g.target && g.target > 0;
+        return (
+          <Card key={g.id} theme={theme}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 14, display: "flex", alignItems: "center", gap: 6 }}>{done && <Check size={14} color={theme.accent} />} {g.title}</div>
+                <div style={{ fontSize: 12, color: theme.muted, marginTop: 2 }}>{g.current} / {g.target} {g.unit}</div>
+              </div>
+              <IconBtn theme={theme} danger onClick={() => deleteGoal(g.id)}><Trash2 size={12} /></IconBtn>
+            </div>
+            <div style={{ marginTop: 10 }}><ProgressBar pct={pct} color={done ? theme.accent : (theme.accent4 || theme.accent)} theme={theme} /></div>
+            <div style={{ display: "flex", gap: 8, marginTop: 10, alignItems: "center" }}>
+              <button onClick={() => updateGoal(g.id, { current: Math.max(0, g.current - 1) })} style={stepBtn(theme)}>-1</button>
+              <input type="number" style={{ ...inputStyle, textAlign: "center" }} value={g.current} onChange={e => updateGoal(g.id, { current: Number(e.target.value) })} />
+              <button onClick={() => updateGoal(g.id, { current: g.current + 1 })} style={stepBtn(theme)}>+1</button>
+            </div>
+          </Card>
+        );
+      })}
+      <Card theme={theme}>
+        <SectionTitle theme={theme} icon={Target}>New goal</SectionTitle>
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <input style={inputStyle} placeholder="Goal e.g. Run a 10k" value={title} onChange={e => setTitle(e.target.value)} />
+          <div style={{ display: "flex", gap: 8 }}>
+            <input style={inputStyle} type="number" placeholder="Target" value={target} onChange={e => setTarget(e.target.value)} />
+            <input style={inputStyle} placeholder="Unit e.g. km" value={unit} onChange={e => setUnit(e.target.value)} />
+          </div>
+          <button disabled={!title || !target} onClick={() => { addGoal({ title, target: Number(target), unit }); setTitle(""); setTarget(""); setUnit(""); }} style={{ padding: "9px", borderRadius: 8, border: "none", background: theme.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: title && target ? "pointer" : "not-allowed", opacity: title && target ? 1 : 0.5 }}>Add goal</button>
+        </div>
+      </Card>
+    </div>
+  );
+}
+function stepBtn(theme) { return { width: 36, height: 36, borderRadius: 8, border: `1px solid ${theme.border}`, background: "transparent", color: theme.text, fontWeight: 700, cursor: "pointer" }; }
+
+/* ---------- TASKS ---------- */
+function TasksTab({ theme, tasks, addTask, toggleTask, cycleTaskPriority, deleteTask }) {
+  const [text, setText] = useState("");
+  const sorted = [...tasks].sort((a, b) => a.done - b.done);
+  const prColor = (p, theme) => p === "High" ? "#e5484d" : p === "Med" ? theme.accent3 : theme.muted;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingTop: 4 }}>
+      <Card theme={theme}>
+        <div style={{ display: "flex", gap: 8 }}>
+          <input style={inputStyleBase(theme)} placeholder="Add a task…" value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && text) { addTask(text, "Med"); setText(""); } }} />
+          <button disabled={!text} onClick={() => { addTask(text, "Med"); setText(""); }} style={{ padding: "9px 14px", borderRadius: 8, border: "none", background: theme.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: text ? "pointer" : "not-allowed", opacity: text ? 1 : 0.5 }}><Plus size={14} /></button>
+        </div>
+      </Card>
+      <Card theme={theme}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          {sorted.map(t => (
+            <div key={t.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "9px 4px", borderBottom: `1px solid ${theme.border}` }}>
+              <div onClick={() => toggleTask(t.id)} style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer", flex: 1 }}>
+                {t.done ? <CheckSquare size={17} color={theme.accent} /> : <Square size={17} color={theme.muted} />}
+                <span style={{ fontSize: 14, textDecoration: t.done ? "line-through" : "none", color: t.done ? theme.muted : theme.text }}>{t.text}</span>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <button onClick={() => cycleTaskPriority(t.id)} style={{ fontSize: 10, fontWeight: 700, padding: "3px 8px", borderRadius: 999, border: `1px solid ${prColor(t.priority, theme)}`, color: prColor(t.priority, theme), background: "transparent", cursor: "pointer" }}>{t.priority}</button>
+                <IconBtn theme={theme} danger onClick={() => deleteTask(t.id)}><Trash2 size={12} /></IconBtn>
+              </div>
+            </div>
+          ))}
+          {sorted.length === 0 && <div style={{ fontSize: 13, color: theme.muted, textAlign: "center", padding: "10px 0" }}>No tasks yet — add one above.</div>}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+/* ---------- NOTES ---------- */
+function NotesTab({ theme, notes, addNote, updateNote, deleteNote }) {
+  const [adding, setAdding] = useState(false); const [title, setTitle] = useState(""); const [content, setContent] = useState("");
+  const [openId, setOpenId] = useState(null);
+  const inputStyle = inputStyleBase(theme);
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingTop: 4 }}>
+      {adding ? (
+        <Card theme={theme}>
+          <input style={{ ...inputStyle, fontWeight: 700, marginBottom: 8 }} placeholder="Title" value={title} onChange={e => setTitle(e.target.value)} />
+          <textarea style={{ ...inputStyle, minHeight: 90, resize: "vertical" }} placeholder="Write something…" value={content} onChange={e => setContent(e.target.value)} />
+          <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+            <button disabled={!title} onClick={() => { addNote(title, content); setTitle(""); setContent(""); setAdding(false); }} style={{ flex: 1, padding: "9px", borderRadius: 8, border: "none", background: theme.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: title ? "pointer" : "not-allowed", opacity: title ? 1 : 0.5 }}>Save</button>
+            <button onClick={() => setAdding(false)} style={{ padding: "9px 14px", borderRadius: 8, border: `1px solid ${theme.border}`, background: "transparent", color: theme.muted, fontSize: 13, cursor: "pointer" }}>Cancel</button>
+          </div>
+        </Card>
+      ) : (
+        <button onClick={() => setAdding(true)} style={dashedBtn(theme)}><Plus size={14} /> New note</button>
+      )}
+      {notes.map(n => {
+        const open = openId === n.id;
+        return (
+          <Card key={n.id} theme={theme}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", cursor: "pointer" }} onClick={() => setOpenId(open ? null : n.id)}>
+              <div style={{ fontWeight: 700, fontSize: 14 }}>{n.title}</div>
+              <IconBtn theme={theme} danger onClick={(e) => { e.stopPropagation(); deleteNote(n.id); }}><Trash2 size={12} /></IconBtn>
+            </div>
+            {open ? (
+              <textarea style={{ ...inputStyle, minHeight: 80, marginTop: 8, resize: "vertical" }} value={n.content} onChange={e => updateNote(n.id, { content: e.target.value })} />
+            ) : (
+              <div style={{ fontSize: 13, color: theme.muted, marginTop: 4, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{n.content}</div>
+            )}
+          </Card>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ---------- FOCUS TIMER ---------- */
+function FocusTab({ theme, focusLog, logFocusSession }) {
+  const [duration, setDuration] = useState(25);
+  const [remaining, setRemaining] = useState(25 * 60);
+  const [running, setRunning] = useState(false);
+  const durRef = useRef(duration);
+  durRef.current = duration;
+
+  useEffect(() => {
+    if (!running) return;
+    if (remaining <= 0) { setRunning(false); logFocusSession(durRef.current); return; }
+    const t = setTimeout(() => setRemaining(r => r - 1), 1000);
+    return () => clearTimeout(t);
+  }, [running, remaining, logFocusSession]);
+
+  const setPreset = (m) => { if (running) return; setDuration(m); setRemaining(m * 60); };
+  const mins = Math.floor(remaining / 60); const secs = remaining % 60;
+  const pct = 1 - remaining / (duration * 60);
+  const size = 220; const half = size / 2; const r = half - 14; const c = 2 * Math.PI * r;
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingTop: 4, alignItems: "center" }}>
+      <Card theme={theme} style={{ width: "100%", display: "flex", flexDirection: "column", alignItems: "center" }}>
+        <div style={{ position: "relative", width: size, height: size }}>
+          <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+            <g transform={`translate(${half},${half})`}>
+              <circle r={r} fill="none" stroke={theme.border} strokeWidth={12} />
+              <circle r={r} fill="none" stroke={theme.accent} strokeWidth={12} strokeLinecap="round" strokeDasharray={`${c} ${c}`} strokeDashoffset={c * (1 - pct)} transform="rotate(-90)" style={{ transition: "stroke-dashoffset 1s linear" }} />
+            </g>
+          </svg>
+          <div className="sg" style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 40, fontWeight: 700 }}>{String(mins).padStart(2, "0")}:{String(secs).padStart(2, "0")}</div>
+        </div>
+        <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+          {[15, 25, 45].map(m => <Pill key={m} theme={theme} active={duration === m} onClick={() => setPreset(m)}>{m} min</Pill>)}
+        </div>
+        <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
+          <button onClick={() => setRunning(r => !r)} style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 20px", borderRadius: theme.pill, border: "none", background: theme.accent, color: "#fff", fontWeight: 700, cursor: "pointer" }}>{running ? <><Pause size={15} /> Pause</> : <><Play size={15} /> Start</>}</button>
+          <button onClick={() => { setRunning(false); setRemaining(duration * 60); }} style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 16px", borderRadius: theme.pill, border: `1px solid ${theme.border}`, background: "transparent", color: theme.text, fontWeight: 600, cursor: "pointer" }}><RotateCcw size={15} /></button>
+        </div>
+      </Card>
+      <Card theme={theme} style={{ width: "100%", textAlign: "center" }}>
+        <div style={{ display: "flex", justifyContent: "space-around" }}>
+          <div><div className="sg" style={{ fontSize: 20, fontWeight: 700 }}>{focusLog.sessions}</div><div style={{ fontSize: 11, color: theme.muted }}>Sessions today</div></div>
+          <div><div className="sg" style={{ fontSize: 20, fontWeight: 700 }}>{focusLog.minutes}</div><div style={{ fontSize: 11, color: theme.muted }}>Minutes today</div></div>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+/* ---------- MOOD ---------- */
+function MoodTab({ theme, mood, saveMood }) {
+  const [note, setNote] = useState(mood?.note || "");
+  const [selected, setSelected] = useState(mood?.emoji || null);
+  const inputStyle = inputStyleBase(theme);
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingTop: 4 }}>
+      <Card theme={theme}>
+        <SectionTitle theme={theme} icon={Smile}>How are you feeling today?</SectionTitle>
+        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 12 }}>
+          {MOODS.map(m => (
+            <button key={m.emoji} onClick={() => setSelected(m.emoji)} style={{ fontSize: 28, background: selected === m.emoji ? theme.surface2 : "transparent", border: selected === m.emoji ? `1.5px solid ${theme.accent}` : "1.5px solid transparent", borderRadius: 12, padding: "6px 10px", cursor: "pointer" }}>{m.emoji}</button>
+          ))}
+        </div>
+        <textarea style={{ ...inputStyle, minHeight: 70, resize: "vertical" }} placeholder="Add a short note (optional)" value={note} onChange={e => setNote(e.target.value)} />
+        <button disabled={!selected} onClick={() => saveMood(selected, note)} style={{ marginTop: 8, width: "100%", padding: "9px", borderRadius: 8, border: "none", background: theme.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: selected ? "pointer" : "not-allowed", opacity: selected ? 1 : 0.5 }}>Save today's mood</button>
+      </Card>
+    </div>
+  );
+}
+
+/* ---------- STATS ---------- */
+function StatsTab({ theme, statsRange, setStatsRange, statsData, streak, calorieGoal, waterGoal }) {
+  if (!statsData) return <div style={{ padding: 20, textAlign: "center", color: theme.muted }}>Loading stats…</div>;
+  const avgWater = Math.round(statsData.reduce((s, d) => s + d.waterMl, 0) / statsData.length) || 0;
+  const avgCal = Math.round(statsData.reduce((s, d) => s + d.calories, 0) / statsData.length) || 0;
+  const workoutsDone = statsData.filter(d => !d.isRest && d.workoutPct >= 100).length;
+  const totalFocus = statsData.reduce((s, d) => s + d.focusMin, 0);
+  const xKey = statsRange === "week" ? "label" : "shortLabel";
+  const interval = statsRange === "week" ? 0 : 4;
+  const chartAxisProps = { tick: { fontSize: 10, fill: theme.muted }, axisLine: false, tickLine: false };
+
+  const charts = [
+    { title: "Workout completion %", key: "workoutPct", color: theme.accent, extra: null, domain: [0, 100] },
+    { title: "Water (ml)", key: "waterMl", color: theme.accent2, extra: `avg ${avgWater} / goal ${waterGoal}`, domain: undefined },
+    { title: "Calories", key: "calories", color: theme.accent3, extra: `avg ${avgCal} / goal ${calorieGoal}`, domain: undefined },
+    { title: "Habit completion %", key: "habitPct", color: theme.accent4 || theme.accent2, extra: null, domain: [0, 100] },
+  ];
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingTop: 4 }}>
+      <div style={{ display: "flex", gap: 6 }}>
+        <Pill theme={theme} active={statsRange === "week"} onClick={() => setStatsRange("week")} style={{ flex: 1, textAlign: "center" }}>Weekly</Pill>
+        <Pill theme={theme} active={statsRange === "month"} onClick={() => setStatsRange("month")} style={{ flex: 1, textAlign: "center" }}>Monthly</Pill>
+      </div>
+      <div style={{ display: "flex", gap: 10 }}>
+        <Card theme={theme} style={{ flex: 1, textAlign: "center" }}><Flame size={16} color={theme.accent} style={{ marginBottom: 4 }} /><div className="sg" style={{ fontSize: 20, fontWeight: 700 }}>{streak}</div><div style={{ fontSize: 11, color: theme.muted }}>Day streak</div></Card>
+        <Card theme={theme} style={{ flex: 1, textAlign: "center" }}><TrendingUp size={16} color={theme.accent2} style={{ marginBottom: 4 }} /><div className="sg" style={{ fontSize: 20, fontWeight: 700 }}>{workoutsDone}</div><div style={{ fontSize: 11, color: theme.muted }}>Workouts</div></Card>
+        <Card theme={theme} style={{ flex: 1, textAlign: "center" }}><Timer size={16} color={theme.accent4 || theme.accent} style={{ marginBottom: 4 }} /><div className="sg" style={{ fontSize: 20, fontWeight: 700 }}>{totalFocus}</div><div style={{ fontSize: 11, color: theme.muted }}>Focus min</div></Card>
+      </div>
+
+      {charts.map(chart => (
+        <Card key={chart.key} theme={theme}>
+          <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8 }}>
+            <div style={{ fontWeight: 700, fontSize: 13 }}>{chart.title}</div>
+            {chart.extra && <div style={{ fontSize: 11, color: theme.muted }}>{chart.extra}</div>}
+          </div>
+          <div style={{ height: 120 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={statsData} margin={{ top: 4, right: 0, left: -24, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke={theme.border} vertical={false} />
+                <XAxis dataKey={xKey} {...chartAxisProps} interval={interval} />
+                <YAxis {...chartAxisProps} domain={chart.domain} />
+                <Tooltip contentStyle={{ background: theme.surface, border: `1px solid ${theme.border}`, borderRadius: 8, fontSize: 12 }} />
+                <Bar dataKey={chart.key} fill={chart.color} radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+      ))}
+
+      {statsRange === "month" && (
+        <Card theme={theme}>
+          <div style={{ fontWeight: 700, marginBottom: 8, fontSize: 13 }}>30-day workout overview</div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(10, 1fr)", gap: 4 }}>
+            {statsData.map((d, i) => {
+              const intensity = d.isRest ? 0 : d.workoutPct / 100;
+              return <div key={i} title={`${d.date}: ${d.isRest ? "Rest" : d.workoutPct + "%"}`} style={{ aspectRatio: "1", borderRadius: 4, background: d.isRest ? theme.surface2 : theme.accent, opacity: d.isRest ? 0.35 : Math.max(0.25, intensity) }} />;
+            })}
+          </div>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+/* ---------- SETTINGS ---------- */
+function SettingsPanel({ theme, themeKey, changeTheme, waterGoal, changeWaterGoal, calorieGoal, changeCalorieGoal, onClose }) {
+  const inputStyle = inputStyleBase(theme);
+  return (
+    <div style={{ position: "absolute", inset: 0, background: "rgba(0,0,0,0.5)", display: "flex", alignItems: "flex-end", zIndex: 20 }} onClick={onClose}>
+      <div onClick={e => e.stopPropagation()} style={{ background: theme.surface, width: "100%", borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, border: `1px solid ${theme.border}` }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+          <div style={{ fontWeight: 700, fontSize: 16 }}>Settings</div>
+          <IconBtn theme={theme} onClick={onClose}><X size={16} /></IconBtn>
+        </div>
+        <div style={{ fontSize: 12, fontWeight: 700, color: theme.muted, textTransform: "uppercase", marginBottom: 8 }}>Color palette</div>
+        <div style={{ display: "flex", gap: 10, marginBottom: 18 }}>
+          {Object.entries(THEMES).map(([key, t]) => (
+            <button key={key} onClick={() => changeTheme(key)} style={{ flex: 1, borderRadius: 12, border: `2px solid ${themeKey === key ? t.accent : "transparent"}`, padding: 4, background: t.surface, cursor: "pointer" }}>
+              <div style={{ display: "flex", gap: 3, justifyContent: "center", marginBottom: 6 }}>
+                <div style={{ width: 12, height: 12, borderRadius: "50%", background: t.accent }} />
+                <div style={{ width: 12, height: 12, borderRadius: "50%", background: t.accent2 }} />
+                <div style={{ width: 12, height: 12, borderRadius: "50%", background: t.accent3 }} />
+              </div>
+              <div style={{ fontSize: 11, color: t.text, fontWeight: 600 }}>{t.label}</div>
+            </button>
+          ))}
+        </div>
+        <div style={{ display: "flex", gap: 12 }}>
+          <div style={{ flex: 1 }}><div style={{ fontSize: 12, fontWeight: 700, color: theme.muted, marginBottom: 6 }}>Daily water goal (ml)</div><input style={inputStyle} type="number" value={waterGoal} onChange={e => changeWaterGoal(Number(e.target.value))} /></div>
+          <div style={{ flex: 1 }}><div style={{ fontSize: 12, fontWeight: 700, color: theme.muted, marginBottom: 6 }}>Daily calorie goal</div><input style={inputStyle} type="number" value={calorieGoal} onChange={e => changeCalorieGoal(Number(e.target.value))} /></div>
+        </div>
+      </div>
+    </div>
+  );
+}

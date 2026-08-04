@@ -1,0 +1,10 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Each signed-in user (including anonymous accounts) can only read/write
+    // their own data, stored under users/{their-uid}/data/{key}.
+    match /users/{userId}/data/{key} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+  }
+}
