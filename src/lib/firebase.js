@@ -1,6 +1,7 @@
 import { initializeApp } from "firebase/app";
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut as firebaseSignOut, onAuthStateChanged } from "firebase/auth";
-import { getFirestore, enableIndexedDbPersistence } from "firebase/firestore";
+import { getFirestore, enableIndexedDbPersistence, doc, setDoc, arrayUnion } from "firebase/firestore";
+import { getMessaging, getToken, isSupported } from "firebase/messaging";
 
 // These values come from your Firebase project settings (Project settings > General > Your apps).
 // They are safe to expose in client-side code — Firestore security rules are what actually
@@ -78,4 +79,29 @@ export function getUser() {
       }
     });
   });
+}
+
+// Push notifications (meal/water/habit reminders sent by the scheduled Cloud Function
+// in /functions, even when the app/browser is closed). Requires:
+//   1. A service worker at /public/firebase-messaging-sw.js (already added)
+//   2. A VITE_FIREBASE_VAPID_KEY env var — generate it in Firebase Console >
+//      Project settings > Cloud Messaging > Web Push certificates.
+// The resulting device token is stored at users/{uid}/data/push-tokens so the
+// Cloud Function knows where to send each user's notifications.
+export async function registerForPush() {
+  const supported = await isSupported().catch(() => false);
+  if (!supported) throw new Error("Push notifications aren't supported in this browser.");
+
+  const registration = await navigator.serviceWorker.register("/firebase-messaging-sw.js");
+  const messaging = getMessaging(app);
+  const token = await getToken(messaging, {
+    vapidKey: import.meta.env.VITE_FIREBASE_VAPID_KEY,
+    serviceWorkerRegistration: registration,
+  });
+  if (!token) throw new Error("Could not get a push token — permission may have been denied.");
+
+  const user = await getUser();
+  const ref = doc(db, "users", user.uid, "data", "push-tokens");
+  await setDoc(ref, { tokens: arrayUnion(token), updatedAt: Date.now() }, { merge: true });
+  return token;
 }

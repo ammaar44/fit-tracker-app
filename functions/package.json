@@ -1,0 +1,12 @@
+{
+  "name": "fit-tracker-functions",
+  "description": "Scheduled Cloud Functions for Fit Tracker: parental daily email, weekly stats email, and meal/water/habit push reminders.",
+  "engines": { "node": "20" },
+  "main": "index.js",
+  "dependencies": {
+    "firebase-admin": "^12.1.0",
+    "firebase-functions": "^5.0.0",
+    "nodemailer": "^6.9.13"
+  },
+  "private": true
+}

@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   Dumbbell, Droplets, Utensils, BarChart2, Settings, Plus, Trash2, Check, X, Flame, Award,
-  TrendingUp, Target, Repeat, StickyNote, Timer, Smile, MoreHorizontal, Sparkles, Play, Pause,
-  RotateCcw, ChevronRight, CheckSquare, Square,
+  TrendingUp, Target, Repeat, StickyNote, Timer, Smile, MoreHorizontal, Play, Pause,
+  RotateCcw, ChevronRight, CheckSquare, Square, Minus, Bell,
 } from "lucide-react";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from "recharts";
 
@@ -32,39 +32,64 @@ const DEFAULT_PLAN = {
 };
 const DEFAULT_HABITS = [{ id: "h1", name: "Read 10 pages" }, { id: "h2", name: "Stretch" }, { id: "h3", name: "No phone before bed" }];
 
+// All tabs except "Today" (always shown, it's the home screen) can be individually
+// hidden from Settings > App layout.
+const ALL_NAV_ITEMS = [
+  { key: "today", icon: Award, label: "Today" }, { key: "train", icon: Dumbbell, label: "Train" },
+  { key: "fuel", icon: Utensils, label: "Fuel" }, { key: "habits", icon: Repeat, label: "Habits" },
+  { key: "goals", icon: Target, label: "Goals" }, { key: "tasks", icon: CheckSquare, label: "Tasks" },
+  { key: "notes", icon: StickyNote, label: "Notes" }, { key: "focus", icon: Timer, label: "Focus" },
+  { key: "mood", icon: Smile, label: "Mood" }, { key: "stats", icon: BarChart2, label: "Stats" },
+];
+
 function todayStr(offset = 0) { const d = new Date(); d.setDate(d.getDate() - offset); return d.toISOString().slice(0, 10); }
 function dayKeyFor(dateStr) { const d = new Date(dateStr + "T00:00:00"); return GETDAY_TO_KEY[d.getDay()]; }
 function niceDate(dateStr) { const d = new Date(dateStr + "T00:00:00"); return d.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" }); }
 
 import { loadJSON, saveJSON } from "./lib/storage";
 
-// The AI meal-estimate/suggest features called the Anthropic API directly from the browser,
-// which only works inside the Claude.ai artifact sandbox (it can't work in a standalone deployed
-// app — there's no way to safely hold an API key in client-side code). The feature degrades
-// gracefully (see AiEstimate/AiSuggest below, which already handle `ok: false`), so it's disabled
-// here rather than removed. If you want it working later, stand up a small serverless function
-// (e.g. a Firebase Cloud Function or Vercel Edge Function) that holds your Anthropic API key
-// server-side, and point this fetch at your own endpoint instead.
-async function askClaude(userPrompt, systemPrompt) {
-  return { ok: false, reason: "AI suggestions aren't available in this build — enter meals manually below." };
-}
-
-function extractJSON(text) {
-  if (!text) return null;
-  const cleaned = text.replace(/```json|```/g, "").trim();
-  try { return JSON.parse(cleaned); } catch (e) { /* fall through */ }
-  const objStart = cleaned.indexOf("{");
-  const arrStart = cleaned.indexOf("[");
-  let start = -1;
-  if (objStart === -1) start = arrStart;
-  else if (arrStart === -1) start = objStart;
-  else start = Math.min(objStart, arrStart);
-  if (start === -1) return null;
-  const endChar = cleaned[start] === "[" ? "]" : "}";
-  const end = cleaned.lastIndexOf(endChar);
-  if (end === -1 || end <= start) return null;
-  try { return JSON.parse(cleaned.slice(start, end + 1)); } catch (e) { return null; }
-}
+// South Indian meal presets, grouped by meal time. calories are an average estimate
+// for ONE unit/serving; the picker lets the user scale by quantity (1, 2, 3…).
+const SOUTH_INDIAN_MEALS = {
+  Breakfast: [
+    { name: "Idli", unit: "piece", calories: 39, protein_g: 1, carbs_g: 8, fat_g: 0 },
+    { name: "Plain Dosa", unit: "piece", calories: 133, protein_g: 3, carbs_g: 21, fat_g: 4 },
+    { name: "Masala Dosa", unit: "piece", calories: 220, protein_g: 5, carbs_g: 28, fat_g: 10 },
+    { name: "Medu Vada", unit: "piece", calories: 97, protein_g: 3, carbs_g: 10, fat_g: 5 },
+    { name: "Pongal (Ven Pongal)", unit: "bowl", calories: 250, protein_g: 6, carbs_g: 40, fat_g: 8 },
+    { name: "Upma", unit: "bowl", calories: 230, protein_g: 5, carbs_g: 35, fat_g: 8 },
+    { name: "Uttapam", unit: "piece", calories: 180, protein_g: 4, carbs_g: 26, fat_g: 6 },
+    { name: "Appam", unit: "piece", calories: 120, protein_g: 2, carbs_g: 22, fat_g: 2 },
+    { name: "Idiyappam", unit: "piece", calories: 100, protein_g: 2, carbs_g: 22, fat_g: 0 },
+    { name: "Filter Coffee", unit: "cup", calories: 60, protein_g: 2, carbs_g: 8, fat_g: 2 },
+  ],
+  Lunch: [
+    { name: "Sambar Rice", unit: "plate", calories: 350, protein_g: 9, carbs_g: 65, fat_g: 6 },
+    { name: "Rasam Rice", unit: "plate", calories: 300, protein_g: 6, carbs_g: 58, fat_g: 5 },
+    { name: "Curd Rice", unit: "bowl", calories: 250, protein_g: 6, carbs_g: 40, fat_g: 6 },
+    { name: "Lemon Rice", unit: "plate", calories: 320, protein_g: 5, carbs_g: 55, fat_g: 9 },
+    { name: "Tamarind Rice (Puliyodarai)", unit: "plate", calories: 340, protein_g: 5, carbs_g: 58, fat_g: 10 },
+    { name: "Veg Meals (rice + sambar + rasam + curry + curd)", unit: "plate", calories: 550, protein_g: 12, carbs_g: 90, fat_g: 14 },
+    { name: "Bisi Bele Bath", unit: "plate", calories: 380, protein_g: 9, carbs_g: 60, fat_g: 10 },
+    { name: "Chapati", unit: "piece", calories: 104, protein_g: 3, carbs_g: 18, fat_g: 3 },
+  ],
+  Dinner: [
+    { name: "Sambar Rice", unit: "plate", calories: 350, protein_g: 9, carbs_g: 65, fat_g: 6 },
+    { name: "Curd Rice", unit: "bowl", calories: 250, protein_g: 6, carbs_g: 40, fat_g: 6 },
+    { name: "Plain Dosa", unit: "piece", calories: 133, protein_g: 3, carbs_g: 21, fat_g: 4 },
+    { name: "Idli", unit: "piece", calories: 39, protein_g: 1, carbs_g: 8, fat_g: 0 },
+    { name: "Chapati + Kootu", unit: "serving", calories: 220, protein_g: 6, carbs_g: 32, fat_g: 6 },
+    { name: "Adai", unit: "piece", calories: 150, protein_g: 5, carbs_g: 22, fat_g: 4 },
+  ],
+  Snack: [
+    { name: "Banana Chips", unit: "handful (20g)", calories: 110, protein_g: 1, carbs_g: 13, fat_g: 6 },
+    { name: "Murukku", unit: "piece", calories: 60, protein_g: 1, carbs_g: 7, fat_g: 3 },
+    { name: "Mixture", unit: "handful (30g)", calories: 160, protein_g: 4, carbs_g: 14, fat_g: 10 },
+    { name: "Filter Coffee", unit: "cup", calories: 60, protein_g: 2, carbs_g: 8, fat_g: 2 },
+    { name: "Sundal", unit: "bowl", calories: 150, protein_g: 7, carbs_g: 22, fat_g: 3 },
+    { name: "Vada", unit: "piece", calories: 97, protein_g: 3, carbs_g: 10, fat_g: 5 },
+  ],
+};
 
 function Ring({ pct, color, radius, width }) {
   const c = 2 * Math.PI * radius;
@@ -72,17 +97,19 @@ function Ring({ pct, color, radius, width }) {
   return <circle cx="0" cy="0" r={radius} fill="none" stroke={color} strokeWidth={width} strokeLinecap="round"
     strokeDasharray={`${c} ${c}`} strokeDashoffset={c * (1 - clamped)} transform="rotate(-90)" style={{ transition: "stroke-dashoffset 0.5s ease" }} />;
 }
-function TripleRings({ workoutPct, waterPct, mealPct, theme, size = 172 }) {
+function QuadRings({ workoutPct, waterPct, mealPct, habitPct, theme, size = 172 }) {
   const half = size / 2;
   return (
     <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
       <g transform={`translate(${half},${half})`}>
-        <circle r={half - 8} fill="none" stroke={theme.border} strokeWidth={10} />
-        <circle r={half - 26} fill="none" stroke={theme.border} strokeWidth={10} />
-        <circle r={half - 44} fill="none" stroke={theme.border} strokeWidth={10} />
-        <Ring pct={workoutPct} color={theme.accent} radius={half - 8} width={10} />
-        <Ring pct={waterPct} color={theme.accent2} radius={half - 26} width={10} />
-        <Ring pct={mealPct} color={theme.accent3} radius={half - 44} width={10} />
+        <circle r={half - 8} fill="none" stroke={theme.border} strokeWidth={9} />
+        <circle r={half - 24} fill="none" stroke={theme.border} strokeWidth={9} />
+        <circle r={half - 40} fill="none" stroke={theme.border} strokeWidth={9} />
+        <circle r={half - 56} fill="none" stroke={theme.border} strokeWidth={9} />
+        <Ring pct={workoutPct} color={theme.accent} radius={half - 8} width={9} />
+        <Ring pct={waterPct} color={theme.accent2} radius={half - 24} width={9} />
+        <Ring pct={mealPct} color={theme.accent3} radius={half - 40} width={9} />
+        <Ring pct={habitPct} color={theme.accent4 || theme.accent2} radius={half - 56} width={9} />
       </g>
     </svg>
   );
@@ -104,6 +131,18 @@ function IconBtn({ theme, onClick, children, danger, active }) {
     color: danger ? "#e5484d" : active ? "#fff" : theme.muted, cursor: "pointer",
   }}>{children}</button>;
 }
+function WarningsBanner({ theme, warnings }) {
+  if (!warnings || warnings.length === 0) return null;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+      {warnings.map((w, i) => (
+        <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 12px", borderRadius: 10, background: "rgba(229,72,77,0.12)", border: "1px solid rgba(229,72,77,0.35)", color: "#e5484d", fontSize: 12, fontWeight: 600 }}>
+          <Flame size={14} /> {w}
+        </div>
+      ))}
+    </div>
+  );
+}
 function ProgressBar({ pct, color, theme }) {
   const clamped = Math.max(0, Math.min(1, pct));
   return <div style={{ width: "100%", height: 8, background: theme.surface2, borderRadius: 999, overflow: "hidden" }}>
@@ -123,6 +162,9 @@ export default function App() {
   const [themeKey, setThemeKey] = useState("forge");
   const [waterGoal, setWaterGoal] = useState(3000);
   const [calorieGoal, setCalorieGoal] = useState(2200);
+  const [hiddenTabs, setHiddenTabs] = useState([]);
+  const [parentEmail, setParentEmail] = useState("");
+  const [notifPermission, setNotifPermission] = useState(typeof Notification !== "undefined" ? Notification.permission : "unsupported");
   const [tab, setTab] = useState("today");
   const [loaded, setLoaded] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -153,7 +195,10 @@ export default function App() {
   useEffect(() => {
     (async () => {
       const settings = await loadJSON("settings", null);
-      if (settings) { setThemeKey(settings.theme || "forge"); setWaterGoal(settings.waterGoal || 3000); setCalorieGoal(settings.calorieGoal || 2200); }
+      if (settings) {
+        setThemeKey(settings.theme || "forge"); setWaterGoal(settings.waterGoal || 3000); setCalorieGoal(settings.calorieGoal || 2200);
+        setHiddenTabs(Array.isArray(settings.hiddenTabs) ? settings.hiddenTabs : []); setParentEmail(settings.parentEmail || "");
+      }
       const [p, wl, m, w, hb, hl, g, tk, nt, md, fl, pr] = await Promise.all([
         loadJSON("workout-plan", DEFAULT_PLAN),
         loadJSON(`workout-log:${date}`, { completed: [] }),
@@ -179,10 +224,29 @@ export default function App() {
 
   const saveProfile = (next) => { setProfile(next); saveJSON("profile", next); setShowProfileModal(false); };
 
-  const persistSettings = useCallback((next) => saveJSON("settings", { theme: themeKey, waterGoal, calorieGoal, ...next }), [themeKey, waterGoal, calorieGoal]);
+  const persistSettings = useCallback((next) => saveJSON("settings", { theme: themeKey, waterGoal, calorieGoal, hiddenTabs, parentEmail, ...next }), [themeKey, waterGoal, calorieGoal, hiddenTabs, parentEmail]);
   const changeTheme = (k) => { setThemeKey(k); persistSettings({ theme: k }); };
   const changeWaterGoal = (v) => { setWaterGoal(v); persistSettings({ waterGoal: v }); };
   const changeCalorieGoal = (v) => { setCalorieGoal(v); persistSettings({ calorieGoal: v }); };
+  const toggleTabVisibility = (key) => {
+    const next = hiddenTabs.includes(key) ? hiddenTabs.filter(k => k !== key) : [...hiddenTabs, key];
+    setHiddenTabs(next); persistSettings({ hiddenTabs: next });
+    if (next.includes(key) && tab === key) setTab("today");
+  };
+  const changeParentEmail = (v) => { setParentEmail(v); persistSettings({ parentEmail: v }); };
+
+  const enablePushNotifications = async () => {
+    try {
+      const perm = await Notification.requestPermission();
+      setNotifPermission(perm);
+      if (perm === "granted") {
+        const { registerForPush } = await import("./lib/firebase");
+        await registerForPush();
+      }
+    } catch (e) {
+      console.error("Notification permission failed", e);
+    }
+  };
 
   const todaysPlan = plan[dayKey] || { name: "Rest", exercises: [] };
   const totalExercises = todaysPlan.exercises.length;
@@ -191,6 +255,17 @@ export default function App() {
   const waterPct = waterGoal === 0 ? 0 : water / waterGoal;
   const caloriesToday = meals.reduce((s, m) => s + Number(m.calories || 0), 0);
   const mealPct = calorieGoal === 0 ? 0 : caloriesToday / calorieGoal;
+  const habitPct = habits.length === 0 ? 0 : habitLog.completed.length / habits.length;
+
+  const hourNow = new Date().getHours();
+  const warnings = useMemo(() => {
+    const w = [];
+    if (calorieGoal > 0 && caloriesToday > calorieGoal) w.push(`Calorie goal exceeded — ${caloriesToday}/${calorieGoal} kcal today.`);
+    if (hourNow >= 18 && water === 0) w.push("No water logged yet today.");
+    if (hourNow >= 20 && totalExercises > 0 && workoutPct < 1) w.push(`Workout not completed — ${completedCount}/${totalExercises} exercises done.`);
+    if (hourNow >= 21 && habits.length > 0 && habitLog.completed.length < habits.length) w.push(`Habits not fully logged — ${habitLog.completed.length}/${habits.length} done today.`);
+    return w;
+  }, [calorieGoal, caloriesToday, water, workoutPct, totalExercises, completedCount, habits.length, habitLog.completed.length, hourNow]);
 
   const toggleExercise = (id) => {
     const has = workoutLog.completed.includes(id);
@@ -209,6 +284,7 @@ export default function App() {
     setHabitLog(next); saveJSON(`habit-log:${date}`, next);
   };
   const addHabit = (name) => { const next = [...habits, { id: `h${Date.now()}`, name }]; setHabits(next); saveJSON("habits", next); };
+  const updateHabit = (id, updates) => { const next = habits.map(h => h.id === id ? { ...h, ...updates } : h); setHabits(next); saveJSON("habits", next); };
   const deleteHabit = (id) => {
     const next = habits.filter(h => h.id !== id); setHabits(next); saveJSON("habits", next);
     const nl = { completed: habitLog.completed.filter(x => x !== id) }; setHabitLog(nl); saveJSON(`habit-log:${date}`, nl);
@@ -221,6 +297,7 @@ export default function App() {
   const addTask = (text, priority) => { const next = [{ id: `t${Date.now()}`, text, priority, done: false }, ...tasks]; setTasks(next); saveJSON("tasks", next); };
   const toggleTask = (id) => { const next = tasks.map(t => t.id === id ? { ...t, done: !t.done } : t); setTasks(next); saveJSON("tasks", next); };
   const cycleTaskPriority = (id) => { const next = tasks.map(t => { if (t.id !== id) return t; const i = PRIORITIES.indexOf(t.priority); return { ...t, priority: PRIORITIES[(i + 1) % 3] }; }); setTasks(next); saveJSON("tasks", next); };
+  const updateTask = (id, updates) => { const next = tasks.map(t => t.id === id ? { ...t, ...updates } : t); setTasks(next); saveJSON("tasks", next); };
   const deleteTask = (id) => { const next = tasks.filter(t => t.id !== id); setTasks(next); saveJSON("tasks", next); };
 
   const addNote = (title, content) => { const next = [{ id: `n${Date.now()}`, title, content, updatedAt: Date.now() }, ...notes]; setNotes(next); saveJSON("notes", next); };
@@ -269,13 +346,7 @@ export default function App() {
     return <div style={{ minHeight: 500, display: "flex", alignItems: "center", justifyContent: "center", background: theme.bg, color: theme.text, fontFamily: "Inter, sans-serif" }}>Loading your tracker…</div>;
   }
 
-  const NAV_ITEMS = [
-    { key: "today", icon: Award, label: "Today" }, { key: "train", icon: Dumbbell, label: "Train" },
-    { key: "fuel", icon: Utensils, label: "Fuel" }, { key: "habits", icon: Repeat, label: "Habits" },
-    { key: "goals", icon: Target, label: "Goals" }, { key: "tasks", icon: CheckSquare, label: "Tasks" },
-    { key: "notes", icon: StickyNote, label: "Notes" }, { key: "focus", icon: Timer, label: "Focus" },
-    { key: "mood", icon: Smile, label: "Mood" }, { key: "stats", icon: BarChart2, label: "Stats" },
-  ];
+  const NAV_ITEMS = ALL_NAV_ITEMS.filter(item => item.key === "today" || !hiddenTabs.includes(item.key));
 
   return (
     <div style={{ background: theme.bg, color: theme.text, fontFamily: "Inter, sans-serif", minHeight: 600, maxWidth: 720, margin: "0 auto", position: "relative" }}>
@@ -321,21 +392,21 @@ export default function App() {
           <div style={{ padding: "0 18px 24px" }}>
             {tab === "today" && (
               <TodayTab theme={theme} todaysPlan={todaysPlan} workoutLog={workoutLog} toggleExercise={toggleExercise}
-                workoutPct={workoutPct} waterPct={waterPct} mealPct={mealPct}
+                workoutPct={workoutPct} waterPct={waterPct} mealPct={mealPct} habitPct={habitPct}
                 habits={habits} habitLog={habitLog} toggleHabit={toggleHabit}
                 tasks={tasks} toggleTask={toggleTask}
                 mood={mood} saveMood={saveMood}
-                goToTab={setTab} />
+                goToTab={setTab} warnings={warnings} />
             )}
             {tab === "train" && <WorkoutsTab theme={theme} plan={plan} savePlan={savePlan} dayKey={dayKey} />}
             {tab === "fuel" && (
               <FuelTab theme={theme} meals={meals} addMeal={addMeal} deleteMeal={deleteMeal} caloriesToday={caloriesToday} calorieGoal={calorieGoal}
                 water={water} waterGoal={waterGoal} addWater={addWater} resetWater={resetWater} />
             )}
-            {tab === "stats" && <StatsTab theme={theme} statsRange={statsRange} setStatsRange={setStatsRange} statsData={statsData} streak={streak} calorieGoal={calorieGoal} waterGoal={waterGoal} />}
-            {tab === "habits" && <HabitsTab theme={theme} habits={habits} habitLog={habitLog} toggleHabit={toggleHabit} addHabit={addHabit} deleteHabit={deleteHabit} />}
+            {tab === "stats" && <StatsTab theme={theme} statsRange={statsRange} setStatsRange={setStatsRange} statsData={statsData} streak={streak} calorieGoal={calorieGoal} waterGoal={waterGoal} warnings={warnings} />}
+            {tab === "habits" && <HabitsTab theme={theme} habits={habits} habitLog={habitLog} toggleHabit={toggleHabit} addHabit={addHabit} updateHabit={updateHabit} deleteHabit={deleteHabit} />}
             {tab === "goals" && <GoalsTab theme={theme} goals={goals} addGoal={addGoal} updateGoal={updateGoal} deleteGoal={deleteGoal} />}
-            {tab === "tasks" && <TasksTab theme={theme} tasks={tasks} addTask={addTask} toggleTask={toggleTask} cycleTaskPriority={cycleTaskPriority} deleteTask={deleteTask} />}
+            {tab === "tasks" && <TasksTab theme={theme} tasks={tasks} addTask={addTask} toggleTask={toggleTask} cycleTaskPriority={cycleTaskPriority} updateTask={updateTask} deleteTask={deleteTask} />}
             {tab === "notes" && <NotesTab theme={theme} notes={notes} addNote={addNote} updateNote={updateNote} deleteNote={deleteNote} />}
             {tab === "focus" && <FocusTab theme={theme} focusLog={focusLog} logFocusSession={logFocusSession} />}
             {tab === "mood" && <MoodTab theme={theme} mood={mood} saveMood={saveMood} />}
@@ -345,7 +416,11 @@ export default function App() {
 
       {showSettings && (
         <SettingsPanel theme={theme} themeKey={themeKey} changeTheme={changeTheme} waterGoal={waterGoal} changeWaterGoal={changeWaterGoal}
-          calorieGoal={calorieGoal} changeCalorieGoal={changeCalorieGoal} profile={profile} onEditProfile={() => setShowProfileModal(true)} onClose={() => setShowSettings(false)} />
+          calorieGoal={calorieGoal} changeCalorieGoal={changeCalorieGoal} profile={profile} onEditProfile={() => setShowProfileModal(true)}
+          hiddenTabs={hiddenTabs} toggleTabVisibility={toggleTabVisibility}
+          parentEmail={parentEmail} changeParentEmail={changeParentEmail}
+          notifPermission={notifPermission} enablePushNotifications={enablePushNotifications}
+          onClose={() => setShowSettings(false)} />
       )}
 
       {showProfileModal && (
@@ -397,14 +472,16 @@ function ProfileModal({ theme, profile, onSave, onSkip }) {
 }
 
 /* ---------- TODAY ---------- */
-function TodayTab({ theme, todaysPlan, workoutLog, toggleExercise, workoutPct, waterPct, mealPct, habits, habitLog, toggleHabit, tasks, toggleTask, mood, saveMood, goToTab }) {
+function TodayTab({ theme, todaysPlan, workoutLog, toggleExercise, workoutPct, waterPct, mealPct, habitPct, habits, habitLog, toggleHabit, tasks, toggleTask, mood, saveMood, goToTab, warnings }) {
   const openTasks = tasks.filter(t => !t.done).slice(0, 4);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingTop: 4 }}>
-      <div style={{ display: "flex", justifyContent: "center", padding: "8px 0" }}><TripleRings workoutPct={workoutPct} waterPct={waterPct} mealPct={mealPct} theme={theme} /></div>
-      <div style={{ display: "flex", justifyContent: "center", gap: 16, fontSize: 11, color: theme.muted, marginTop: -8 }}>
-        <span><span style={{ color: theme.accent }}>●</span> Workout</span><span><span style={{ color: theme.accent2 }}>●</span> Water</span><span><span style={{ color: theme.accent3 }}>●</span> Meals</span>
+      <div style={{ display: "flex", justifyContent: "center", padding: "8px 0" }}><QuadRings workoutPct={workoutPct} waterPct={waterPct} mealPct={mealPct} habitPct={habitPct} theme={theme} /></div>
+      <div style={{ display: "flex", justifyContent: "center", gap: 14, fontSize: 11, color: theme.muted, marginTop: -8, flexWrap: "wrap" }}>
+        <span><span style={{ color: theme.accent }}>●</span> Workout</span><span><span style={{ color: theme.accent2 }}>●</span> Water</span><span><span style={{ color: theme.accent3 }}>●</span> Meals</span><span><span style={{ color: theme.accent4 || theme.accent2 }}>●</span> Habits</span>
       </div>
+
+      <WarningsBanner theme={theme} warnings={warnings} />
 
       <Card theme={theme}>
         <SectionTitle theme={theme} icon={Smile}>Mood check-in</SectionTitle>
@@ -513,7 +590,7 @@ function dashedBtn(theme) { return { marginTop: 12, width: "100%", padding: "9px
 
 /* ---------- FUEL (meals + water + AI) ---------- */
 function FuelTab({ theme, meals, addMeal, deleteMeal, caloriesToday, calorieGoal, water, waterGoal, addWater, resetWater }) {
-  const [aiMode, setAiMode] = useState(null);
+  const [mealMode, setMealMode] = useState(null); // null | "presets" | "manual"
   const [custom, setCustom] = useState("");
   const glasses = Math.round(waterGoal / 250);
   const filled = Math.round(water / 250);
@@ -547,15 +624,15 @@ function FuelTab({ theme, meals, addMeal, deleteMeal, caloriesToday, calorieGoal
       <Card theme={theme}>
         <SectionTitle theme={theme} icon={Utensils} right={
           <div style={{ display: "flex", gap: 6 }}>
-            <Pill theme={theme} active={aiMode === "estimate"} onClick={() => setAiMode(aiMode === "estimate" ? null : "estimate")} style={{ padding: "5px 10px", fontSize: 11 }}><Sparkles size={11} style={{ marginRight: 3, display: "inline" }} />Estimate</Pill>
-            <Pill theme={theme} active={aiMode === "suggest"} onClick={() => setAiMode(aiMode === "suggest" ? null : "suggest")} style={{ padding: "5px 10px", fontSize: 11 }}><Sparkles size={11} style={{ marginRight: 3, display: "inline" }} />Suggest</Pill>
+            <Pill theme={theme} active={mealMode === "presets"} onClick={() => setMealMode(mealMode === "presets" ? null : "presets")} style={{ padding: "5px 10px", fontSize: 11 }}>South Indian menu</Pill>
+            <Pill theme={theme} active={mealMode === "manual"} onClick={() => setMealMode(mealMode === "manual" ? null : "manual")} style={{ padding: "5px 10px", fontSize: 11 }}>Manual</Pill>
           </div>
         }>Meals</SectionTitle>
 
-        {aiMode === "estimate" && <AiEstimate theme={theme} onAdd={(m) => { addMeal(m); setAiMode(null); }} />}
-        {aiMode === "suggest" && <AiSuggest theme={theme} caloriesToday={caloriesToday} calorieGoal={calorieGoal} onAdd={(m) => addMeal(m)} />}
+        {mealMode === "presets" && <PresetMealPicker theme={theme} onAdd={(m) => addMeal(m)} />}
+        {mealMode === "manual" && <QuickAddMeal theme={theme} onAdd={(m) => { addMeal(m); setMealMode(null); }} alwaysOpen />}
 
-        <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: aiMode ? 14 : 0 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: mealMode ? 14 : 0 }}>
           {meals.map(m => (
             <div key={m.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 13, padding: "4px 0" }}>
               <div>
@@ -569,14 +646,60 @@ function FuelTab({ theme, meals, addMeal, deleteMeal, caloriesToday, calorieGoal
             </div>
           ))}
         </div>
-        {!aiMode && <QuickAddMeal theme={theme} onAdd={addMeal} />}
+        {!mealMode && <QuickAddMeal theme={theme} onAdd={addMeal} />}
       </Card>
     </div>
   );
 }
 
-function QuickAddMeal({ theme, onAdd }) {
-  const [open, setOpen] = useState(false);
+function PresetMealPicker({ theme, onAdd }) {
+  const [type, setType] = useState("Breakfast");
+  const [selected, setSelected] = useState(null);
+  const [qty, setQty] = useState(1);
+  const inputStyle = inputStyleBase(theme);
+  const items = SOUTH_INDIAN_MEALS[type] || [];
+
+  useEffect(() => { setSelected(null); setQty(1); }, [type]);
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 4 }}>
+      <select style={inputStyle} value={type} onChange={e => setType(e.target.value)}>{["Breakfast", "Lunch", "Dinner", "Snack"].map(t => <option key={t}>{t}</option>)}</select>
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 220, overflowY: "auto" }}>
+        {items.map(item => {
+          const active = selected?.name === item.name;
+          return (
+            <div key={item.name} onClick={() => setSelected(item)} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 10px", borderRadius: 10, cursor: "pointer", background: active ? theme.surface2 : "transparent", border: `1px solid ${active ? theme.accent : theme.border}` }}>
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>{item.name}</div>
+                <div style={{ fontSize: 11, color: theme.muted }}>~{item.calories} kcal / {item.unit}</div>
+              </div>
+              {active && <Check size={16} color={theme.accent} />}
+            </div>
+          );
+        })}
+      </div>
+
+      {selected && (
+        <div style={{ background: theme.surface2, borderRadius: 10, padding: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+            <span style={{ fontSize: 12, color: theme.muted }}>Quantity ({selected.unit}s)</span>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <IconBtn theme={theme} onClick={() => setQty(q => Math.max(1, q - 1))}><Minus size={12} /></IconBtn>
+              <span style={{ fontWeight: 700, fontSize: 14, minWidth: 16, textAlign: "center" }}>{qty}</span>
+              <IconBtn theme={theme} onClick={() => setQty(q => q + 1)}><Plus size={12} /></IconBtn>
+            </div>
+          </div>
+          <div style={{ fontSize: 12, color: theme.muted }}>≈ {selected.calories * qty} kcal · P{selected.protein_g * qty} · C{selected.carbs_g * qty} · F{selected.fat_g * qty}</div>
+          <button onClick={() => { onAdd({ name: `${selected.name} ×${qty}`, type, calories: selected.calories * qty, protein_g: selected.protein_g * qty, carbs_g: selected.carbs_g * qty, fat_g: selected.fat_g * qty }); setSelected(null); setQty(1); }} style={{ padding: "8px", borderRadius: 8, border: "none", background: theme.accent, color: "#fff", fontWeight: 600, fontSize: 12, cursor: "pointer" }}>Add to log</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function QuickAddMeal({ theme, onAdd, alwaysOpen }) {
+  const [open, setOpen] = useState(!!alwaysOpen);
   const [name, setName] = useState(""); const [type, setType] = useState("Breakfast"); const [calories, setCalories] = useState("");
   const inputStyle = inputStyleBase(theme);
   if (!open) return <button onClick={() => setOpen(true)} style={dashedBtn(theme)}><Plus size={14} /> Add meal manually</button>;
@@ -588,82 +711,38 @@ function QuickAddMeal({ theme, onAdd }) {
         <input style={inputStyle} type="number" placeholder="kcal" value={calories} onChange={e => setCalories(e.target.value)} />
       </div>
       <div style={{ display: "flex", gap: 8 }}>
-        <button disabled={!name} onClick={() => { onAdd({ name, type, calories: Number(calories) || 0 }); setName(""); setCalories(""); setOpen(false); }} style={{ flex: 1, padding: "9px", borderRadius: 8, border: "none", background: theme.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: name ? "pointer" : "not-allowed", opacity: name ? 1 : 0.5 }}>Add</button>
-        <button onClick={() => setOpen(false)} style={{ padding: "9px 14px", borderRadius: 8, border: `1px solid ${theme.border}`, background: "transparent", color: theme.muted, fontSize: 13, cursor: "pointer" }}>Cancel</button>
+        <button disabled={!name} onClick={() => { onAdd({ name, type, calories: Number(calories) || 0 }); setName(""); setCalories(""); if (!alwaysOpen) setOpen(false); }} style={{ flex: 1, padding: "9px", borderRadius: 8, border: "none", background: theme.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: name ? "pointer" : "not-allowed", opacity: name ? 1 : 0.5 }}>Add</button>
+        {!alwaysOpen && <button onClick={() => setOpen(false)} style={{ padding: "9px 14px", borderRadius: 8, border: `1px solid ${theme.border}`, background: "transparent", color: theme.muted, fontSize: 13, cursor: "pointer" }}>Cancel</button>}
       </div>
     </div>
   );
 }
 
-function AiEstimate({ theme, onAdd }) {
-  const [desc, setDesc] = useState(""); const [type, setType] = useState("Breakfast");
-  const [loading, setLoading] = useState(false); const [result, setResult] = useState(null); const [error, setError] = useState(null);
-  const inputStyle = inputStyleBase(theme);
-  const run = async () => {
-    if (!desc) return;
-    setLoading(true); setError(null); setResult(null);
-    const res = await askClaude(desc, "You are a nutrition estimator. Given a short meal description, respond with ONLY a JSON object, no markdown, no explanation, no extra text: {\"name\": string, \"calories\": integer, \"protein_g\": integer, \"carbs_g\": integer, \"fat_g\": integer}. Give a reasonable estimate for a typical single serving.");
-    setLoading(false);
-    if (!res.ok) { setError(res.reason); return; }
-    const parsed = extractJSON(res.text);
-    if (!parsed) { setError("Couldn't read the AI's response — try rewording."); return; }
-    setResult(parsed);
-  };
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 4 }}>
-      <textarea style={{ ...inputStyle, minHeight: 60, resize: "vertical" }} placeholder="Describe your meal, e.g. 'grilled chicken breast, rice, broccoli'" value={desc} onChange={e => setDesc(e.target.value)} />
-      <div style={{ display: "flex", gap: 8 }}>
-        <select style={inputStyle} value={type} onChange={e => setType(e.target.value)}>{["Breakfast", "Lunch", "Dinner", "Snack"].map(t => <option key={t}>{t}</option>)}</select>
-        <button onClick={run} disabled={!desc || loading} style={{ padding: "9px 14px", borderRadius: 8, border: "none", background: theme.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: desc ? "pointer" : "not-allowed", whiteSpace: "nowrap", opacity: desc ? 1 : 0.5 }}>{loading ? "…" : "Estimate"}</button>
+function ReminderControl({ theme, value, onChange }) {
+  const [editing, setEditing] = useState(false);
+  if (value) {
+    return (
+      <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+        <span onClick={() => setEditing(true)} style={{ display: "flex", alignItems: "center", gap: 3, fontSize: 11, fontWeight: 700, color: theme.accent, background: theme.surface2, padding: "3px 8px", borderRadius: 999, cursor: "pointer" }}><Bell size={11} /> {value}</span>
+        <IconBtn theme={theme} danger onClick={() => onChange(null)}><X size={12} /></IconBtn>
       </div>
-      {error && <div style={{ fontSize: 12, color: "#e5484d" }}>{error}</div>}
-      {result && (
-        <div style={{ background: theme.surface2, borderRadius: 10, padding: 10, fontSize: 13 }}>
-          <div style={{ fontWeight: 700, marginBottom: 4 }}>{result.name}</div>
-          <div style={{ color: theme.muted, fontSize: 12, marginBottom: 8 }}>{result.calories} kcal · P{result.protein_g} · C{result.carbs_g} · F{result.fat_g}</div>
-          <button onClick={() => onAdd({ name: result.name, type, calories: result.calories, protein_g: result.protein_g, carbs_g: result.carbs_g, fat_g: result.fat_g })} style={{ width: "100%", padding: "8px", borderRadius: 8, border: "none", background: theme.accent, color: "#fff", fontWeight: 600, fontSize: 12, cursor: "pointer" }}>Add to log</button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function AiSuggest({ theme, caloriesToday, calorieGoal, onAdd }) {
-  const [type, setType] = useState("Lunch"); const [loading, setLoading] = useState(false); const [ideas, setIdeas] = useState(null); const [error, setError] = useState(null);
-  const remaining = Math.max(calorieGoal - caloriesToday, 0);
-  const run = async () => {
-    setLoading(true); setError(null); setIdeas(null);
-    const res = await askClaude(
-      `Suggest 3 ${type.toLowerCase()} ideas that fit within about ${remaining} kcal remaining for today (daily goal ${calorieGoal} kcal).`,
-      "You are a nutrition assistant. Respond with ONLY a JSON array (no markdown, no extra text) of exactly 3 objects: {\"name\": string, \"calories\": integer, \"protein_g\": integer, \"carbs_g\": integer, \"fat_g\": integer, \"note\": short string under 12 words}."
     );
-    setLoading(false);
-    if (!res.ok) { setError(res.reason); return; }
-    const parsed = extractJSON(res.text);
-    if (!parsed) { setError("Couldn't read the AI's response — try again."); return; }
-    setIdeas(parsed);
-  };
-  const inputStyle = inputStyleBase(theme);
+  }
+  if (editing) {
+    return (
+      <input type="time" autoFocus style={{ ...inputStyleBase(theme), width: 90, padding: "4px 6px", fontSize: 12 }}
+        onChange={e => { onChange(e.target.value); setEditing(false); }} onBlur={() => setEditing(false)} />
+    );
+  }
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 4 }}>
-      <div style={{ display: "flex", gap: 8 }}>
-        <select style={inputStyle} value={type} onChange={e => setType(e.target.value)}>{["Breakfast", "Lunch", "Dinner", "Snack"].map(t => <option key={t}>{t}</option>)}</select>
-        <button onClick={run} disabled={loading} style={{ padding: "9px 14px", borderRadius: 8, border: "none", background: theme.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: "pointer", whiteSpace: "nowrap" }}>{loading ? "…" : "Suggest"}</button>
-      </div>
-      {error && <div style={{ fontSize: 12, color: "#e5484d" }}>{error}</div>}
-      {ideas && ideas.map((idea, i) => (
-        <div key={i} style={{ background: theme.surface2, borderRadius: 10, padding: 10, fontSize: 13 }}>
-          <div style={{ fontWeight: 700 }}>{idea.name}</div>
-          <div style={{ color: theme.muted, fontSize: 12, margin: "2px 0 6px" }}>{idea.calories} kcal · P{idea.protein_g} · C{idea.carbs_g} · F{idea.fat_g} — {idea.note}</div>
-          <button onClick={() => onAdd({ name: idea.name, type, calories: idea.calories, protein_g: idea.protein_g, carbs_g: idea.carbs_g, fat_g: idea.fat_g })} style={{ width: "100%", padding: "7px", borderRadius: 8, border: "none", background: theme.accent, color: "#fff", fontWeight: 600, fontSize: 12, cursor: "pointer" }}>Add to log</button>
-        </div>
-      ))}
-    </div>
+    <button onClick={() => setEditing(true)} style={{ display: "flex", alignItems: "center", gap: 3, fontSize: 11, color: theme.muted, background: "transparent", border: `1px dashed ${theme.border}`, borderRadius: 999, padding: "3px 8px", cursor: "pointer" }}>
+      <Bell size={11} /> Remind me
+    </button>
   );
 }
 
 /* ---------- HABITS ---------- */
-function HabitsTab({ theme, habits, habitLog, toggleHabit, addHabit, deleteHabit }) {
+function HabitsTab({ theme, habits, habitLog, toggleHabit, addHabit, updateHabit, deleteHabit }) {
   const [name, setName] = useState("");
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingTop: 4 }}>
@@ -672,12 +751,15 @@ function HabitsTab({ theme, habits, habitLog, toggleHabit, addHabit, deleteHabit
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {habits.map(h => {
             const done = habitLog.completed.includes(h.id);
-            return <div key={h.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 4px" }}>
+            return <div key={h.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 4px", flexWrap: "wrap", gap: 6 }}>
               <div onClick={() => toggleHabit(h.id)} style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}>
                 <div style={{ width: 20, height: 20, borderRadius: 6, border: `1.5px solid ${done ? theme.accent : theme.border}`, background: done ? theme.accent : "transparent", display: "flex", alignItems: "center", justifyContent: "center" }}>{done && <Check size={13} color="#fff" />}</div>
                 <span style={{ fontSize: 14, textDecoration: done ? "line-through" : "none", color: done ? theme.muted : theme.text }}>{h.name}</span>
               </div>
-              <IconBtn theme={theme} danger onClick={() => deleteHabit(h.id)}><Trash2 size={12} /></IconBtn>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <ReminderControl theme={theme} value={h.remindAt} onChange={(v) => updateHabit(h.id, { remindAt: v })} />
+                <IconBtn theme={theme} danger onClick={() => deleteHabit(h.id)}><Trash2 size={12} /></IconBtn>
+              </div>
             </div>;
           })}
         </div>
@@ -685,6 +767,7 @@ function HabitsTab({ theme, habits, habitLog, toggleHabit, addHabit, deleteHabit
           <input style={inputStyleBase(theme)} placeholder="New habit e.g. Drink water first thing" value={name} onChange={e => setName(e.target.value)} />
           <button disabled={!name} onClick={() => { addHabit(name); setName(""); }} style={{ padding: "9px 14px", borderRadius: 8, border: "none", background: theme.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: name ? "pointer" : "not-allowed", opacity: name ? 1 : 0.5 }}>Add</button>
         </div>
+        <div style={{ fontSize: 11, color: theme.muted, marginTop: 8 }}>Optional: tap "Remind me" on a habit to get a push notification at that time if it isn't done yet.</div>
       </Card>
     </div>
   );
@@ -734,7 +817,7 @@ function GoalsTab({ theme, goals, addGoal, updateGoal, deleteGoal }) {
 function stepBtn(theme) { return { width: 36, height: 36, borderRadius: 8, border: `1px solid ${theme.border}`, background: "transparent", color: theme.text, fontWeight: 700, cursor: "pointer" }; }
 
 /* ---------- TASKS ---------- */
-function TasksTab({ theme, tasks, addTask, toggleTask, cycleTaskPriority, deleteTask }) {
+function TasksTab({ theme, tasks, addTask, toggleTask, cycleTaskPriority, updateTask, deleteTask }) {
   const [text, setText] = useState("");
   const sorted = [...tasks].sort((a, b) => a.done - b.done);
   const prColor = (p, theme) => p === "High" ? "#e5484d" : p === "Med" ? theme.accent3 : theme.muted;
@@ -749,12 +832,13 @@ function TasksTab({ theme, tasks, addTask, toggleTask, cycleTaskPriority, delete
       <Card theme={theme}>
         <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           {sorted.map(t => (
-            <div key={t.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "9px 4px", borderBottom: `1px solid ${theme.border}` }}>
+            <div key={t.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "9px 4px", borderBottom: `1px solid ${theme.border}`, flexWrap: "wrap", gap: 6 }}>
               <div onClick={() => toggleTask(t.id)} style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer", flex: 1 }}>
                 {t.done ? <CheckSquare size={17} color={theme.accent} /> : <Square size={17} color={theme.muted} />}
                 <span style={{ fontSize: 14, textDecoration: t.done ? "line-through" : "none", color: t.done ? theme.muted : theme.text }}>{t.text}</span>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <ReminderControl theme={theme} value={t.remindAt} onChange={(v) => updateTask(t.id, { remindAt: v })} />
                 <button onClick={() => cycleTaskPriority(t.id)} style={{ fontSize: 10, fontWeight: 700, padding: "3px 8px", borderRadius: 999, border: `1px solid ${prColor(t.priority, theme)}`, color: prColor(t.priority, theme), background: "transparent", cursor: "pointer" }}>{t.priority}</button>
                 <IconBtn theme={theme} danger onClick={() => deleteTask(t.id)}><Trash2 size={12} /></IconBtn>
               </div>
@@ -762,6 +846,7 @@ function TasksTab({ theme, tasks, addTask, toggleTask, cycleTaskPriority, delete
           ))}
           {sorted.length === 0 && <div style={{ fontSize: 13, color: theme.muted, textAlign: "center", padding: "10px 0" }}>No tasks yet — add one above.</div>}
         </div>
+        <div style={{ fontSize: 11, color: theme.muted, marginTop: 10 }}>Optional: tap "Remind me" on a task to get a push notification at that time if it's still open.</div>
       </Card>
     </div>
   );
@@ -878,7 +963,7 @@ function MoodTab({ theme, mood, saveMood }) {
 }
 
 /* ---------- STATS ---------- */
-function StatsTab({ theme, statsRange, setStatsRange, statsData, streak, calorieGoal, waterGoal }) {
+function StatsTab({ theme, statsRange, setStatsRange, statsData, streak, calorieGoal, waterGoal, warnings }) {
   if (!statsData) return <div style={{ padding: 20, textAlign: "center", color: theme.muted }}>Loading stats…</div>;
   const avgWater = Math.round(statsData.reduce((s, d) => s + d.waterMl, 0) / statsData.length) || 0;
   const avgCal = Math.round(statsData.reduce((s, d) => s + d.calories, 0) / statsData.length) || 0;
@@ -897,6 +982,7 @@ function StatsTab({ theme, statsRange, setStatsRange, statsData, streak, calorie
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingTop: 4 }}>
+      <WarningsBanner theme={theme} warnings={warnings} />
       <div style={{ display: "flex", gap: 6 }}>
         <Pill theme={theme} active={statsRange === "week"} onClick={() => setStatsRange("week")} style={{ flex: 1, textAlign: "center" }}>Weekly</Pill>
         <Pill theme={theme} active={statsRange === "month"} onClick={() => setStatsRange("month")} style={{ flex: 1, textAlign: "center" }}>Monthly</Pill>
@@ -943,11 +1029,13 @@ function StatsTab({ theme, statsRange, setStatsRange, statsData, streak, calorie
 }
 
 /* ---------- SETTINGS ---------- */
-function SettingsPanel({ theme, themeKey, changeTheme, waterGoal, changeWaterGoal, calorieGoal, changeCalorieGoal, onClose }) {
+function SettingsPanel({ theme, themeKey, changeTheme, waterGoal, changeWaterGoal, calorieGoal, changeCalorieGoal, hiddenTabs, toggleTabVisibility, parentEmail, changeParentEmail, notifPermission, enablePushNotifications, onClose }) {
   const inputStyle = inputStyleBase(theme);
+  const [emailDraft, setEmailDraft] = useState(parentEmail || "");
+  const [savedMsg, setSavedMsg] = useState("");
   return (
     <div style={{ position: "absolute", inset: 0, background: "rgba(0,0,0,0.5)", display: "flex", alignItems: "flex-end", zIndex: 20 }} onClick={onClose}>
-      <div onClick={e => e.stopPropagation()} style={{ background: theme.surface, width: "100%", borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, border: `1px solid ${theme.border}` }}>
+      <div onClick={e => e.stopPropagation()} style={{ background: theme.surface, width: "100%", maxHeight: "88vh", overflowY: "auto", borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, border: `1px solid ${theme.border}` }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
           <div style={{ fontWeight: 700, fontSize: 16 }}>Settings</div>
           <IconBtn theme={theme} onClick={onClose}><X size={16} /></IconBtn>
@@ -965,11 +1053,50 @@ function SettingsPanel({ theme, themeKey, changeTheme, waterGoal, changeWaterGoa
             </button>
           ))}
         </div>
-        <div style={{ display: "flex", gap: 12 }}>
+        <div style={{ display: "flex", gap: 12, marginBottom: 18 }}>
           <div style={{ flex: 1 }}><div style={{ fontSize: 12, fontWeight: 700, color: theme.muted, marginBottom: 6 }}>Daily water goal (ml)</div><input style={inputStyle} type="number" value={waterGoal} onChange={e => changeWaterGoal(Number(e.target.value))} /></div>
           <div style={{ flex: 1 }}><div style={{ fontSize: 12, fontWeight: 700, color: theme.muted, marginBottom: 6 }}>Daily calorie goal</div><input style={inputStyle} type="number" value={calorieGoal} onChange={e => changeCalorieGoal(Number(e.target.value))} /></div>
         </div>
+
+        <div style={{ fontSize: 12, fontWeight: 700, color: theme.muted, textTransform: "uppercase", marginBottom: 8 }}>App layout</div>
+        <div style={{ marginBottom: 8, fontSize: 11, color: theme.muted }}>Turn off any tab you don't use — you can always turn it back on later. Today always stays, as your home screen.</div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 2, marginBottom: 18 }}>
+          {ALL_NAV_ITEMS.filter(item => item.key !== "today").map(item => {
+            const Icon = item.icon;
+            const visible = !hiddenTabs.includes(item.key);
+            return (
+              <div key={item.key} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "7px 0" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 600 }}><Icon size={15} color={theme.muted} /> {item.label}</div>
+                <ToggleSwitch theme={theme} on={visible} onClick={() => toggleTabVisibility(item.key)} />
+              </div>
+            );
+          })}
+        </div>
+
+        <div style={{ fontSize: 12, fontWeight: 700, color: theme.muted, textTransform: "uppercase", marginBottom: 8 }}>Parental control</div>
+        <div style={{ marginBottom: 8, fontSize: 11, color: theme.muted }}>A daily summary of today's log (workout, water, meals, habits) is emailed automatically each evening to this address.</div>
+        <div style={{ display: "flex", gap: 8, marginBottom: 18 }}>
+          <input style={inputStyle} type="email" placeholder="parent@example.com" value={emailDraft} onChange={e => setEmailDraft(e.target.value)} />
+          <button onClick={() => { changeParentEmail(emailDraft); setSavedMsg("Saved ✓"); setTimeout(() => setSavedMsg(""), 1500); }} style={{ padding: "9px 14px", borderRadius: 8, border: "none", background: theme.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: "pointer", whiteSpace: "nowrap" }}>{savedMsg || "Save"}</button>
+        </div>
+
+        <div style={{ fontSize: 12, fontWeight: 700, color: theme.muted, textTransform: "uppercase", marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}><Bell size={13} /> Reminders</div>
+        <div style={{ marginBottom: 8, fontSize: 11, color: theme.muted }}>Get a push notification for meal times, water, and habit/workout reminders — even when the app is closed.</div>
+        {notifPermission === "granted" ? (
+          <div style={{ fontSize: 13, color: theme.accent, fontWeight: 600, marginBottom: 8 }}><Check size={14} style={{ verticalAlign: "-2px", marginRight: 4 }} />Push notifications enabled</div>
+        ) : notifPermission === "denied" ? (
+          <div style={{ fontSize: 12, color: "#e5484d", marginBottom: 8 }}>Notifications are blocked in your browser settings. Enable them for this site to receive reminders.</div>
+        ) : (
+          <button onClick={enablePushNotifications} style={{ padding: "9px 14px", borderRadius: 8, border: "none", background: theme.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: "pointer", marginBottom: 8 }}>Enable push notifications</button>
+        )}
       </div>
     </div>
+  );
+}
+function ToggleSwitch({ theme, on, onClick }) {
+  return (
+    <button onClick={onClick} style={{ width: 42, height: 24, borderRadius: 999, border: "none", background: on ? theme.accent : theme.border, position: "relative", cursor: "pointer", flexShrink: 0 }}>
+      <div style={{ position: "absolute", top: 3, left: on ? 21 : 3, width: 18, height: 18, borderRadius: "50%", background: "#fff", transition: "left 0.15s ease" }} />
+    </button>
   );
 }
