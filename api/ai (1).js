@@ -188,11 +188,16 @@ function throttle(uid, bucket) {
   if (hits.size > 5000) hits.clear();
 }
 
+function googleMessage(body) {
+  try { const m = JSON.parse(body)?.error?.message; if (m) return String(m).replace(/\s+/g, " ").slice(0, 220); } catch (e) { /* not json */ }
+  return String(body || "").replace(/\s+/g, " ").slice(0, 160);
+}
+
 async function runGemini(spec) {
   const apiKey = deps.env().GEMINI_API_KEY;
   if (!apiKey) throw new HttpError(500, "AI isn't set up yet: GEMINI_API_KEY is missing on the server.");
 
-  let sawNotFound = false;
+  let last = null; // { model, status, msg } of the most recent failure
   for (const model of spec.models) {
     const generationConfig = { maxOutputTokens: spec.maxOut };
     if (spec.json) generationConfig.responseMimeType = "application/json";
@@ -207,24 +212,34 @@ async function runGemini(spec) {
         body: JSON.stringify({ systemInstruction: { parts: [{ text: spec.system }] }, contents: spec.contents, generationConfig }),
       });
     } catch (err) {
-      console.error("Gemini request failed:", err);
-      throw new HttpError(502, "Couldn't reach the AI service.");
+      console.error("Gemini request failed:", model, err);
+      last = { model, status: 0, msg: "network error" };
+      continue;
     }
     if (res.ok) {
       const out = await res.json();
       const parts = (out.candidates && out.candidates[0] && out.candidates[0].content && out.candidates[0].content.parts) || [];
-      return parts.filter((p) => !p.thought).map((p) => p.text || "").join("\n").trim();
+      const text = parts.filter((p) => !p.thought).map((p) => p.text || "").join("\n").trim();
+      if (text) return text;
+      const why = (out.candidates && out.candidates[0] && out.candidates[0].finishReason) || (out.promptFeedback && out.promptFeedback.blockReason) || "empty answer";
+      console.error("Gemini empty answer", model, why);
+      last = { model, status: 200, msg: `no text (${why})` };
+      continue;
     }
     const body = await res.text().catch(() => "");
+    const msg = googleMessage(body);
     console.error("Gemini error", model, res.status, body.slice(0, 500));
-    if (res.status === 404) { sawNotFound = true; continue; } // try the next model name
-    if (res.status === 400 && /API key/i.test(body)) throw new HttpError(500, "AI key is invalid. Check GEMINI_API_KEY on the server.");
-    if (res.status === 401 || res.status === 403) throw new HttpError(500, "AI key is invalid or not allowed. Check GEMINI_API_KEY on the server.");
-    if (res.status === 429) throw new HttpError(429, "The free AI limit was reached for now. Try again in a bit (daily limits reset around 12:30 PM IST).");
-    throw new HttpError(502, "AI service error.");
+    last = { model, status: res.status, msg };
+    // A bad key will fail on every model, so stop right away.
+    if (res.status === 401 || res.status === 403 || (res.status === 400 && /API key/i.test(body))) {
+      throw new HttpError(500, "AI key is invalid or not allowed. Check GEMINI_API_KEY on the server.");
+    }
+    // Anything else (model missing, overloaded, per-model limit, bad option): try the next model name.
   }
-  if (sawNotFound) throw new HttpError(500, "No Gemini model is available for this key. Set GEMINI_MODEL_SMART and GEMINI_MODEL_FAST in Vercel to a model listed in Google AI Studio.");
-  throw new HttpError(502, "AI service error.");
+
+  if (last && last.status === 429) throw new HttpError(429, "The free AI limit was reached for now. Try again in a bit (daily limits reset around 12:30 PM IST).");
+  if (last && last.status === 404) throw new HttpError(500, "No Gemini model is available for this key. Set GEMINI_MODEL_SMART and GEMINI_MODEL_FAST in Vercel to a model listed in Google AI Studio.");
+  throw new HttpError(502, last ? `AI service error (${last.model}, ${last.status || "no reply"}): ${last.msg}` : "AI service error.");
 }
 
 export async function process_(body, authHeader) {
