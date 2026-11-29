@@ -1,0 +1,247 @@
+/**
+ * Free AI gateway for Fit Tracker (Vercel serverless function + Google Gemini free tier).
+ *
+ * The browser calls POST /api/ai with the user's Firebase login token. This function checks the
+ * token, builds the prompt, calls Gemini with a key that only exists on the server
+ * (Vercel env var GEMINI_API_KEY), and returns the answer.
+ *
+ * Tasks: chat | food | exercise | plan | timetable | doubt | focus
+ */
+
+const MODEL_SMART = process.env.GEMINI_MODEL_SMART || "gemini-2.5-flash"; // food, plans, timetable, tutoring, coach
+const MODEL_FAST = process.env.GEMINI_MODEL_FAST || "gemini-2.5-flash-lite"; // focus snapshots
+
+const MAX_IMAGE_B64 = 1_500_000;
+const MAX_TEXT = 4000;
+// Best-effort per-user throttle (resets when the serverless instance restarts). Gemini's own free-tier
+// limits are the real cap, and the free tier can't generate a bill.
+const THROTTLE = { focus: { perMin: 6 }, other: { perMin: 12 } };
+
+class HttpError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+const COMMON = `You are the AI inside "Fit Tracker", a personal app for fitness, food, habits and studying.
+Be practical, specific and short. Default context: India (IST). Indian/South Indian foods are common.
+Write plain text only: no markdown symbols (no #, *, **). Use short lines and simple hyphens for lists.
+If the user is under 18, never suggest dieting, calorie restriction, fat-burners or supplements; focus on balanced eating, sleep, safe training and healthy habits.
+You are not a doctor. For pain, injury, dizziness or medical worries, tell them to see a doctor or trainer.`;
+
+const JSON_ONLY = `Respond with ONLY valid JSON. No markdown fences, no commentary.`;
+
+const PROMPTS = {
+  chat: () =>
+    `${COMMON}
+You are the user's personal coach. You are given today's data from their tracker as JSON. Use it (calories, water, workout, habits, goals, mood, tasks) to give specific, actionable answers. Keep replies under 120 words unless asked for more. If you need one missing detail, ask one short question.`,
+
+  food: () =>
+    `${COMMON}
+Identify the food in the photo and estimate nutrition for the portion actually visible.
+${JSON_ONLY}
+Schema: {"is_food": boolean, "items": [{"name": string, "portion": string, "calories": integer, "protein_g": integer, "carbs_g": integer, "fat_g": integer}], "confidence": number between 0 and 1, "question": string or null, "options": array of 2-4 short strings or null}
+Rules: list each distinct dish separately (e.g. idli, sambar, chutney). If confidence is below 0.65 or similar dishes are possible (e.g. sambar vs rasam, dosa vs uttapam), set "question" to one short question and give "options". If "hint" is provided, trust it over your own guess. If there is no food, set is_food=false and items=[].`,
+
+  exercise: () =>
+    `${COMMON}
+Identify the gym machine, equipment or exercise shown in the photo.
+${JSON_ONLY}
+Schema: {"name": string, "type": "machine"|"free weight"|"bodyweight"|"cardio"|"unknown", "muscles": [string], "sets": integer, "reps": integer, "tips": [up to 3 short form tips], "confidence": number 0-1, "question": string or null, "options": array of 2-4 strings or null}
+Rules: "name" must be a common exercise name (e.g. "Lat Pulldown"). Suggest beginner-safe sets/reps. If unsure what it is, set "question" with "options". If "hint" is given, trust it.`,
+
+  plan: () =>
+    `${COMMON}
+Create a weekly workout plan.
+${JSON_ONLY}
+Schema: {"summary": string (max 25 words), "plan": {"Mon": {"name": string, "exercises": [{"name": string, "sets": integer, "reps": integer}]}, "Tue": ..., "Wed": ..., "Thu": ..., "Fri": ..., "Sat": ..., "Sun": ...}}
+Rules: include all 7 keys. Train exactly the requested number of days, spread sensibly with rest days between hard sessions. Rest day = {"name":"Rest","exercises":[]}. Day names like "Push", "Pull", "Legs", "Upper", "Full Body". Fit the session length (about 1 exercise per 8-10 minutes, 3-7 exercises). Use only equipment the user has. Use common exercise names. Match the level (beginner: simpler lifts, lower volume). Respect "notes" (injuries, preferences).`,
+
+  timetable: () =>
+    `${COMMON}
+Create a realistic weekly timetable for a student/learner.
+${JSON_ONLY}
+Schema: {"summary": string (max 25 words), "week": {"Mon": [{"start": "HH:MM", "end": "HH:MM", "title": string, "kind": "study"|"class"|"workout"|"meal"|"rest"|"sleep"|"free"}], "Tue": ..., ..., "Sun": ...}}
+Rules: 24-hour times. Blocks sorted, no overlaps, covering wake time to bedtime. Respect school/college hours (kind "class") on the given days only. Include meals, short breaks (study blocks of 25-50 min then a break), a wind-down before sleep, and sleep of at least 8 hours for under-18s (7 otherwise). Place workouts ONLY on the "workoutDays" given, at the preferred time, about 60 minutes. Spread subjects fairly, giving harder or exam-near subjects more time and putting hard subjects when the person is freshest. Include a light weekly revision block. Block titles must be specific (e.g. "Maths: Quadratic equations practice").`,
+
+  doubt: () =>
+    `${COMMON}
+You are a patient, friendly tutor. Explain step by step in simple language. Keep it short (under 180 words). If an image of a question is attached, read it first. If the question is unclear, ask one clarifying question instead of guessing. End with one quick question to check understanding. If "subject" is given, assume that subject context.`,
+
+  focus: () =>
+    `You are a focus-checking assistant for a study app. You see one low-resolution webcam snapshot of a person who is supposed to be studying. Do not identify who they are.
+${JSON_ONLY}
+Schema: {"state": "focused"|"phone"|"away"|"sleepy"|"other"|"unsure", "confidence": number 0-1, "reason": string (max 10 words), "question": string or null, "options": array of 2-3 short strings or null}
+Meaning: focused = looking at a book, notes, laptop screen or writing. phone = clearly holding or looking down at / using a phone. away = nobody in view. sleepy = eyes closed, head down or resting. other = talking, eating, looking elsewhere, playing, with something else clearly taking attention.
+Rules: Be fair. Brief glances are fine. Use "phone" only if the phone is clearly in use. If a phone is visible but you cannot tell if it is used for study, or the image is dark/blurred, or you are below 0.6 confidence, use state "unsure" and ask ONE short, friendly question with options; the FIRST option must start with "Yes" (everything is fine) and the SECOND must start with "No" (they got distracted). If a "note" from the user is provided, trust it. If "phone_ok" is true, the user said using the phone is fine right now, so do not report "phone".`,
+};
+
+export function extractJSON(text) {
+  if (!text) return null;
+  const cleaned = String(text).replace(/```json|```/g, "").trim();
+  try { return JSON.parse(cleaned); } catch (e) { /* look for an object inside */ }
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  if (start === -1 || end <= start) return null;
+  try { return JSON.parse(cleaned.slice(start, end + 1)); } catch (e) { return null; }
+}
+
+const cap = (s, n = MAX_TEXT) => (typeof s === "string" ? s.slice(0, n) : "");
+
+function checkImage(b64) {
+  if (typeof b64 !== "string" || b64.length < 100) throw new HttpError(400, "Missing image.");
+  if (b64.length > MAX_IMAGE_B64) throw new HttpError(400, "Image too large.");
+  if (!/^[A-Za-z0-9+/=]+$/.test(b64)) throw new HttpError(400, "Bad image data.");
+}
+
+const imagePart = (b64) => ({ inline_data: { mime_type: "image/jpeg", data: b64 } });
+
+/** Client payload -> { model, maxOut, system, contents, json, bucket } */
+export function buildRequest(data) {
+  const task = data && data.task;
+  if (typeof task !== "string" || !Object.prototype.hasOwnProperty.call(PROMPTS, task)) throw new HttpError(400, "Unknown task.");
+  const system = PROMPTS[task]();
+  const ctxJson = (obj) => cap(JSON.stringify(obj || {}), 6000);
+
+  switch (task) {
+    case "chat":
+    case "doubt": {
+      const msgs = Array.isArray(data.messages) ? data.messages.slice(-10) : [];
+      if (msgs.length === 0) throw new HttpError(400, "No message.");
+      const contents = msgs.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: cap(String(m.content || ""), 2000) }] }));
+      while (contents.length && contents[0].role !== "user") contents.shift();
+      if (contents.length === 0 || contents[contents.length - 1].role !== "user") throw new HttpError(400, "Last message must be from the user.");
+      const last = contents[contents.length - 1];
+      const prefix = task === "chat" ? `Tracker data (JSON): ${ctxJson(data.context)}\n\n` : data.subject ? `Subject: ${cap(data.subject, 100)}\n\n` : "";
+      last.parts[0].text = prefix + last.parts[0].text;
+      if (task === "doubt" && data.image) { checkImage(data.image); last.parts.unshift(imagePart(data.image)); }
+      return { model: MODEL_SMART, maxOut: task === "chat" ? 700 : 1200, system, contents, json: false, bucket: "other" };
+    }
+    case "food":
+    case "exercise": {
+      checkImage(data.image);
+      const hint = cap(data.hint, 200);
+      const text = hint ? `hint: ${hint}\nAnalyze the photo.` : "Analyze the photo.";
+      return { model: MODEL_SMART, maxOut: 900, system, contents: [{ role: "user", parts: [imagePart(data.image), { text }] }], json: true, bucket: "other" };
+    }
+    case "plan":
+    case "timetable": {
+      const input = cap(JSON.stringify(data.input || {}), 3000);
+      return { model: MODEL_SMART, maxOut: task === "plan" ? 4000 : 7000, system, contents: [{ role: "user", parts: [{ text: `Input (JSON): ${input}` }] }], json: true, bucket: "other" };
+    }
+    case "focus": {
+      checkImage(data.image);
+      const bits = [];
+      if (data.topic) bits.push(`studying: ${cap(data.topic, 100)}`);
+      if (data.note) bits.push(`note: ${cap(data.note, 200)}`);
+      bits.push(`phone_ok: ${data.phoneOk ? "true" : "false"}`);
+      return { model: MODEL_FAST, maxOut: 300, system, contents: [{ role: "user", parts: [imagePart(data.image), { text: bits.join("\n") }] }], json: true, bucket: "focus" };
+    }
+    default:
+      throw new HttpError(400, "Unknown task.");
+  }
+}
+
+export function sanitizeFocus(d) {
+  const states = ["focused", "phone", "away", "sleepy", "other", "unsure"];
+  const state = states.includes(d && d.state) ? d.state : "unsure";
+  const confidence = Math.max(0, Math.min(1, Number(d && d.confidence) || 0));
+  const options = Array.isArray(d && d.options) ? d.options.filter((o) => typeof o === "string").slice(0, 3).map((o) => o.slice(0, 60)) : null;
+  return {
+    state, confidence, reason: cap(d && d.reason, 80),
+    question: typeof (d && d.question) === "string" ? d.question.slice(0, 160) : null,
+    options: options && options.length ? options : null,
+  };
+}
+
+// Overridable in tests.
+export const deps = {
+  fetch: (...args) => fetch(...args),
+  env: () => process.env,
+};
+
+/** Confirms the Firebase login token is real and returns the user's uid. */
+async function verifyUser(idToken) {
+  const key = deps.env().FIREBASE_API_KEY || deps.env().VITE_FIREBASE_API_KEY;
+  if (!key) throw new HttpError(500, "Server is missing the Firebase API key setting.");
+  if (!idToken) throw new HttpError(401, "Please sign in.");
+  const r = await deps.fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(key)}`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ idToken }),
+  });
+  if (!r.ok) throw new HttpError(401, "Please sign in again.");
+  const j = await r.json();
+  const uid = j && j.users && j.users[0] && j.users[0].localId;
+  if (!uid) throw new HttpError(401, "Please sign in again.");
+  return uid;
+}
+
+const hits = new Map(); // `${uid}:${bucket}` -> [timestamps]
+function throttle(uid, bucket) {
+  const now = Date.now();
+  const k = `${uid}:${bucket}`;
+  const arr = (hits.get(k) || []).filter((t) => now - t < 60000);
+  if (arr.length >= THROTTLE[bucket].perMin) throw new HttpError(429, "Slow down a little and try again in a minute.");
+  arr.push(now); hits.set(k, arr);
+  if (hits.size > 5000) hits.clear();
+}
+
+async function runGemini(spec) {
+  const apiKey = deps.env().GEMINI_API_KEY;
+  if (!apiKey) throw new HttpError(500, "AI isn't set up yet: GEMINI_API_KEY is missing on the server.");
+  const generationConfig = { maxOutputTokens: spec.maxOut };
+  if (spec.json) generationConfig.responseMimeType = "application/json";
+  // Turn off "thinking" on 2.5 models so the whole token budget goes to the answer (faster too).
+  if (/^gemini-2\.5/.test(spec.model)) generationConfig.thinkingConfig = { thinkingBudget: 0 };
+
+  let res;
+  try {
+    res = await deps.fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(spec.model)}:generateContent`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: spec.system }] }, contents: spec.contents, generationConfig }),
+    });
+  } catch (err) {
+    console.error("Gemini request failed:", err);
+    throw new HttpError(502, "Couldn't reach the AI service.");
+  }
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    console.error("Gemini error", res.status, body.slice(0, 500));
+    if (res.status === 400 && /API key/i.test(body)) throw new HttpError(500, "AI key is invalid. Check GEMINI_API_KEY on the server.");
+    if (res.status === 401 || res.status === 403) throw new HttpError(500, "AI key is invalid or not allowed. Check GEMINI_API_KEY on the server.");
+    if (res.status === 404) throw new HttpError(500, "AI model name isn't available. Change GEMINI_MODEL_SMART / GEMINI_MODEL_FAST.");
+    if (res.status === 429) throw new HttpError(429, "The free AI limit was reached for now. Try again in a bit (daily limits reset around 12:30 PM IST).");
+    throw new HttpError(502, "AI service error.");
+  }
+  const out = await res.json();
+  const parts = (out.candidates && out.candidates[0] && out.candidates[0].content && out.candidates[0].content.parts) || [];
+  return parts.map((p) => p.text || "").join("\n").trim();
+}
+
+export async function process_(body, authHeader) {
+  const token = /^Bearer (.+)$/i.exec(authHeader || "")?.[1];
+  const uid = await verifyUser(token);
+  const spec = buildRequest(body);
+  throttle(uid, spec.bucket);
+  const text = await runGemini(spec);
+  if (!spec.json) {
+    if (!text) throw new HttpError(502, "The AI returned an empty answer. Please try again.");
+    return { text };
+  }
+  const data = extractJSON(text);
+  if (!data) throw new HttpError(502, "Couldn't read the AI's answer. Please try again.");
+  return { data: body.task === "focus" ? sanitizeFocus(data) : data };
+}
+
+export default async function handler(req, res) {
+  res.setHeader("Cache-Control", "no-store");
+  if (req.method !== "POST") { res.status(405).json({ error: "Use POST." }); return; }
+  try {
+    let body = req.body;
+    if (typeof body === "string") { try { body = JSON.parse(body); } catch (e) { throw new HttpError(400, "Bad request."); } }
+    const out = await process_(body || {}, req.headers.authorization);
+    res.status(200).json(out);
+  } catch (e) {
+    if (e instanceof HttpError) { res.status(e.status).json({ error: e.message }); return; }
+    console.error("Unexpected error", e);
+    res.status(500).json({ error: "Something went wrong. Please try again." });
+  }
+}

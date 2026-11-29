@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from "react"
 import {
   Dumbbell, Droplets, Utensils, BarChart2, Settings, Plus, Trash2, Check, X, Flame, Award,
   TrendingUp, Target, Repeat, StickyNote, Timer, Smile, MoreHorizontal, Play, Pause,
-  RotateCcw, ChevronRight, CheckSquare, Square, Minus, Bell,
+  RotateCcw, ChevronRight, CheckSquare, Square, Minus, Bell, Sparkles, Camera,
 } from "lucide-react";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from "recharts";
 
@@ -35,7 +35,7 @@ const DEFAULT_HABITS = [{ id: "h1", name: "Read 10 pages" }, { id: "h2", name: "
 // All tabs except "Today" (always shown, it's the home screen) can be individually
 // hidden from Settings > App layout.
 const ALL_NAV_ITEMS = [
-  { key: "today", icon: Award, label: "Today" }, { key: "train", icon: Dumbbell, label: "Train" },
+  { key: "today", icon: Award, label: "Today" }, { key: "ai", icon: Sparkles, label: "AI" }, { key: "train", icon: Dumbbell, label: "Train" },
   { key: "fuel", icon: Utensils, label: "Fuel" }, { key: "habits", icon: Repeat, label: "Habits" },
   { key: "goals", icon: Target, label: "Goals" }, { key: "tasks", icon: CheckSquare, label: "Tasks" },
   { key: "notes", icon: StickyNote, label: "Notes" }, { key: "focus", icon: Timer, label: "Focus" },
@@ -47,6 +47,7 @@ function dayKeyFor(dateStr) { const d = new Date(dateStr + "T00:00:00"); return 
 function niceDate(dateStr) { const d = new Date(dateStr + "T00:00:00"); return d.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" }); }
 
 import { loadJSON, saveJSON } from "./lib/storage";
+import { AiTab, ScanMeal, ScanExercise, SmartFocus } from "./AiFeatures";
 
 // South Indian meal presets, grouped by meal time. calories are an average estimate
 // for ONE unit/serving; the picker lets the user scale by quantity (1, 2, 3…).
@@ -275,6 +276,7 @@ export default function App() {
   const addWater = (amt) => { const next = Math.max(0, water + amt); setWater(next); saveJSON(`water:${date}`, { ml: next }); };
   const resetWater = () => { setWater(0); saveJSON(`water:${date}`, { ml: 0 }); };
   const addMeal = (meal) => { const next = [...meals, { id: `m${Date.now()}`, ...meal }]; setMeals(next); saveJSON(`meals:${date}`, next); };
+  const addMeals = (list) => { const stamp = Date.now(); const next = [...meals, ...list.map((m, i) => ({ id: `m${stamp}${i}`, ...m }))]; setMeals(next); saveJSON(`meals:${date}`, next); };
   const deleteMeal = (id) => { const next = meals.filter(m => m.id !== id); setMeals(next); saveJSON(`meals:${date}`, next); };
   const savePlan = (next) => { setPlan(next); saveJSON("workout-plan", next); };
 
@@ -298,6 +300,7 @@ export default function App() {
   const toggleTask = (id) => { const next = tasks.map(t => t.id === id ? { ...t, done: !t.done } : t); setTasks(next); saveJSON("tasks", next); };
   const cycleTaskPriority = (id) => { const next = tasks.map(t => { if (t.id !== id) return t; const i = PRIORITIES.indexOf(t.priority); return { ...t, priority: PRIORITIES[(i + 1) % 3] }; }); setTasks(next); saveJSON("tasks", next); };
   const updateTask = (id, updates) => { const next = tasks.map(t => t.id === id ? { ...t, ...updates } : t); setTasks(next); saveJSON("tasks", next); };
+  const addTasks = (list) => { const stamp = Date.now(); const added = list.map((it, i) => ({ id: `t${stamp}${i}`, text: it.text, priority: "Med", done: false, ...(it.remindAt ? { remindAt: it.remindAt } : {}) })); const next = [...added, ...tasks]; setTasks(next); saveJSON("tasks", next); };
   const deleteTask = (id) => { const next = tasks.filter(t => t.id !== id); setTasks(next); saveJSON("tasks", next); };
 
   const addNote = (title, content) => { const next = [{ id: `n${Date.now()}`, title, content, updatedAt: Date.now() }, ...notes]; setNotes(next); saveJSON("notes", next); };
@@ -305,7 +308,8 @@ export default function App() {
   const deleteNote = (id) => { const next = notes.filter(n => n.id !== id); setNotes(next); saveJSON("notes", next); };
 
   const saveMood = (emoji, note) => { const next = { emoji, note }; setMood(next); saveJSON(`mood:${date}`, next); };
-  const logFocusSession = (minutes) => { const next = { sessions: focusLog.sessions + 1, minutes: focusLog.minutes + minutes }; setFocusLog(next); saveJSON(`focus-log:${date}`, next); };
+  const logDistractions = (n = 1) => setFocusLog((prev) => { const next = { ...prev, distractions: (prev.distractions || 0) + n }; saveJSON(`focus-log:${date}`, next); return next; });
+  const logFocusSession = (minutes) => { const next = { ...focusLog, sessions: focusLog.sessions + 1, minutes: focusLog.minutes + minutes }; setFocusLog(next); saveJSON(`focus-log:${date}`, next); };
 
   const loadStats = useCallback(async (range) => {
     const days = range === "week" ? 7 : 30;
@@ -345,6 +349,20 @@ export default function App() {
   if (!loaded) {
     return <div style={{ minHeight: 500, display: "flex", alignItems: "center", justifyContent: "center", background: theme.bg, color: theme.text, fontFamily: "Inter, sans-serif" }}>Loading your tracker…</div>;
   }
+
+  const ageYears = profile?.dob ? Math.floor((Date.now() - new Date(profile.dob).getTime()) / 31557600000) : null;
+  const aiCtx = {
+    profile, age: Number.isFinite(ageYears) && ageYears > 0 ? ageYears : null,
+    snapshot: {
+      date, weekday: dayKey, name: profile?.name || null, age: Number.isFinite(ageYears) && ageYears > 0 ? ageYears : null,
+      heightCm: profile?.heightCm || null, weightKg: profile?.weightKg || null,
+      todaysWorkout: { name: todaysPlan.name, exercises: todaysPlan.exercises.map(e => `${e.name} ${e.sets}x${e.reps}`), done: completedCount, total: totalExercises },
+      calories: { eaten: caloriesToday, goal: calorieGoal }, meals: meals.map(m => `${m.type}: ${m.name} (${m.calories} kcal)`),
+      water: { ml: water, goalMl: waterGoal }, habits: { done: habitLog.completed.length, total: habits.length, pending: habits.filter(h => !habitLog.completed.includes(h.id)).map(h => h.name) },
+      goals: goals.map(g => `${g.title}: ${g.current}/${g.target} ${g.unit || ""}`), openTasks: tasks.filter(t => !t.done).slice(0, 8).map(t => t.text),
+      mood: mood?.emoji || null, focusToday: focusLog, localHour: new Date().getHours(),
+    },
+  };
 
   const NAV_ITEMS = ALL_NAV_ITEMS.filter(item => item.key === "today" || !hiddenTabs.includes(item.key));
 
@@ -400,7 +418,7 @@ export default function App() {
             )}
             {tab === "train" && <WorkoutsTab theme={theme} plan={plan} savePlan={savePlan} dayKey={dayKey} />}
             {tab === "fuel" && (
-              <FuelTab theme={theme} meals={meals} addMeal={addMeal} deleteMeal={deleteMeal} caloriesToday={caloriesToday} calorieGoal={calorieGoal}
+              <FuelTab theme={theme} meals={meals} addMeal={addMeal} addMeals={addMeals} deleteMeal={deleteMeal} caloriesToday={caloriesToday} calorieGoal={calorieGoal}
                 water={water} waterGoal={waterGoal} addWater={addWater} resetWater={resetWater} />
             )}
             {tab === "stats" && <StatsTab theme={theme} statsRange={statsRange} setStatsRange={setStatsRange} statsData={statsData} streak={streak} calorieGoal={calorieGoal} waterGoal={waterGoal} warnings={warnings} />}
@@ -408,8 +426,9 @@ export default function App() {
             {tab === "goals" && <GoalsTab theme={theme} goals={goals} addGoal={addGoal} updateGoal={updateGoal} deleteGoal={deleteGoal} />}
             {tab === "tasks" && <TasksTab theme={theme} tasks={tasks} addTask={addTask} toggleTask={toggleTask} cycleTaskPriority={cycleTaskPriority} updateTask={updateTask} deleteTask={deleteTask} />}
             {tab === "notes" && <NotesTab theme={theme} notes={notes} addNote={addNote} updateNote={updateNote} deleteNote={deleteNote} />}
-            {tab === "focus" && <FocusTab theme={theme} focusLog={focusLog} logFocusSession={logFocusSession} />}
+            {tab === "focus" && <FocusTab theme={theme} focusLog={focusLog} logFocusSession={logFocusSession} logDistractions={logDistractions} />}
             {tab === "mood" && <MoodTab theme={theme} mood={mood} saveMood={saveMood} />}
+            {tab === "ai" && <AiTab theme={theme} ctx={aiCtx} plan={plan} savePlan={savePlan} addTasks={addTasks} />}
           </div>
         </div>
       </div>
@@ -582,6 +601,7 @@ function WorkoutsTab({ theme, plan, savePlan, dayKey }) {
         </div>
         <button onClick={addExercise} style={dashedBtn(theme)}><Plus size={14} /> Add exercise</button>
       </Card>
+      <ScanExercise theme={theme} dayName={selDay} onAdd={(ex) => updateDay({ exercises: [...(plan[selDay]?.exercises || []), { id: `e${Date.now()}`, ...ex }] })} />
       <div style={{ fontSize: 12, color: theme.muted, textAlign: "center" }}>Build any split you like — bro split, PPL, upper/lower, whatever fits your week.</div>
     </div>
   );
@@ -589,8 +609,8 @@ function WorkoutsTab({ theme, plan, savePlan, dayKey }) {
 function dashedBtn(theme) { return { marginTop: 12, width: "100%", padding: "9px", borderRadius: 10, border: `1px dashed ${theme.border}`, background: "transparent", color: theme.muted, fontSize: 13, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }; }
 
 /* ---------- FUEL (meals + water + AI) ---------- */
-function FuelTab({ theme, meals, addMeal, deleteMeal, caloriesToday, calorieGoal, water, waterGoal, addWater, resetWater }) {
-  const [mealMode, setMealMode] = useState(null); // null | "presets" | "manual"
+function FuelTab({ theme, meals, addMeal, addMeals, deleteMeal, caloriesToday, calorieGoal, water, waterGoal, addWater, resetWater }) {
+  const [mealMode, setMealMode] = useState(null); // null | "presets" | "manual" | "scan"
   const [custom, setCustom] = useState("");
   const glasses = Math.round(waterGoal / 250);
   const filled = Math.round(water / 250);
@@ -629,6 +649,8 @@ function FuelTab({ theme, meals, addMeal, deleteMeal, caloriesToday, calorieGoal
           </div>
         }>Meals</SectionTitle>
 
+        <button onClick={() => setMealMode(mealMode === "scan" ? null : "scan")} style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "8px", marginBottom: 10, borderRadius: 10, border: `1px solid ${mealMode === "scan" ? theme.accent : theme.border}`, background: mealMode === "scan" ? theme.accent : "transparent", color: mealMode === "scan" ? "#fff" : theme.text, fontSize: 12, fontWeight: 600, cursor: "pointer" }}><Camera size={14} /> Scan meal with AI camera</button>
+        {mealMode === "scan" && <ScanMeal theme={theme} onAdd={(list) => { addMeals(list); setMealMode(null); }} />}
         {mealMode === "presets" && <PresetMealPicker theme={theme} onAdd={(m) => addMeal(m)} />}
         {mealMode === "manual" && <QuickAddMeal theme={theme} onAdd={(m) => { addMeal(m); setMealMode(null); }} alwaysOpen />}
 
@@ -892,7 +914,7 @@ function NotesTab({ theme, notes, addNote, updateNote, deleteNote }) {
 }
 
 /* ---------- FOCUS TIMER ---------- */
-function FocusTab({ theme, focusLog, logFocusSession }) {
+function FocusTab({ theme, focusLog, logFocusSession, logDistractions }) {
   const [duration, setDuration] = useState(25);
   const [remaining, setRemaining] = useState(25 * 60);
   const [running, setRunning] = useState(false);
@@ -937,6 +959,7 @@ function FocusTab({ theme, focusLog, logFocusSession }) {
           <div><div className="sg" style={{ fontSize: 20, fontWeight: 700 }}>{focusLog.minutes}</div><div style={{ fontSize: 11, color: theme.muted }}>Minutes today</div></div>
         </div>
       </Card>
+      <SmartFocus theme={theme} distractionsToday={focusLog.distractions || 0} onDistraction={logDistractions} />
     </div>
   );
 }
