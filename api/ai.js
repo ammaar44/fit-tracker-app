@@ -8,13 +8,8 @@
  * Tasks: chat | food | exercise | plan | timetable | doubt | focus
  */
 
-// Model lists are tried in order; if Google says a name isn't available (404) the next one is used.
-// You can force a model first with the optional Vercel env vars GEMINI_MODEL_SMART / GEMINI_MODEL_FAST.
-const SMART_DEFAULTS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]; // food, plans, timetable, tutoring, coach
-const FAST_DEFAULTS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash"]; // focus snapshots
-const modelList = (envName, defaults) => [process.env[envName], ...defaults].filter((m, i, a) => m && a.indexOf(m) === i);
-const smartModels = () => modelList("GEMINI_MODEL_SMART", SMART_DEFAULTS);
-const fastModels = () => modelList("GEMINI_MODEL_FAST", FAST_DEFAULTS);
+const MODEL_SMART = process.env.GEMINI_MODEL_SMART || "gemini-2.5-flash"; // food, plans, timetable, tutoring, coach
+const MODEL_FAST = process.env.GEMINI_MODEL_FAST || "gemini-2.5-flash-lite"; // focus snapshots
 
 const MAX_IMAGE_B64 = 1_500_000;
 const MAX_TEXT = 4000;
@@ -99,7 +94,7 @@ function checkImage(b64) {
 
 const imagePart = (b64) => ({ inline_data: { mime_type: "image/jpeg", data: b64 } });
 
-/** Client payload -> { models, maxOut, system, contents, json, bucket } */
+/** Client payload -> { model, maxOut, system, contents, json, bucket } */
 export function buildRequest(data) {
   const task = data && data.task;
   if (typeof task !== "string" || !Object.prototype.hasOwnProperty.call(PROMPTS, task)) throw new HttpError(400, "Unknown task.");
@@ -118,19 +113,19 @@ export function buildRequest(data) {
       const prefix = task === "chat" ? `Tracker data (JSON): ${ctxJson(data.context)}\n\n` : data.subject ? `Subject: ${cap(data.subject, 100)}\n\n` : "";
       last.parts[0].text = prefix + last.parts[0].text;
       if (task === "doubt" && data.image) { checkImage(data.image); last.parts.unshift(imagePart(data.image)); }
-      return { models: smartModels(), maxOut: task === "chat" ? 2000 : 2500, system, contents, json: false, bucket: "other" };
+      return { model: MODEL_SMART, maxOut: task === "chat" ? 700 : 1200, system, contents, json: false, bucket: "other" };
     }
     case "food":
     case "exercise": {
       checkImage(data.image);
       const hint = cap(data.hint, 200);
       const text = hint ? `hint: ${hint}\nAnalyze the photo.` : "Analyze the photo.";
-      return { models: smartModels(), maxOut: 2500, system, contents: [{ role: "user", parts: [imagePart(data.image), { text }] }], json: true, bucket: "other" };
+      return { model: MODEL_SMART, maxOut: 900, system, contents: [{ role: "user", parts: [imagePart(data.image), { text }] }], json: true, bucket: "other" };
     }
     case "plan":
     case "timetable": {
       const input = cap(JSON.stringify(data.input || {}), 3000);
-      return { models: smartModels(), maxOut: task === "plan" ? 8000 : 12000, system, contents: [{ role: "user", parts: [{ text: `Input (JSON): ${input}` }] }], json: true, bucket: "other" };
+      return { model: MODEL_SMART, maxOut: task === "plan" ? 4000 : 7000, system, contents: [{ role: "user", parts: [{ text: `Input (JSON): ${input}` }] }], json: true, bucket: "other" };
     }
     case "focus": {
       checkImage(data.image);
@@ -138,7 +133,7 @@ export function buildRequest(data) {
       if (data.topic) bits.push(`studying: ${cap(data.topic, 100)}`);
       if (data.note) bits.push(`note: ${cap(data.note, 200)}`);
       bits.push(`phone_ok: ${data.phoneOk ? "true" : "false"}`);
-      return { models: fastModels(), maxOut: 1500, system, contents: [{ role: "user", parts: [imagePart(data.image), { text: bits.join("\n") }] }], json: true, bucket: "focus" };
+      return { model: MODEL_FAST, maxOut: 300, system, contents: [{ role: "user", parts: [imagePart(data.image), { text: bits.join("\n") }] }], json: true, bucket: "focus" };
     }
     default:
       throw new HttpError(400, "Unknown task.");
@@ -188,58 +183,37 @@ function throttle(uid, bucket) {
   if (hits.size > 5000) hits.clear();
 }
 
-function googleMessage(body) {
-  try { const m = JSON.parse(body)?.error?.message; if (m) return String(m).replace(/\s+/g, " ").slice(0, 220); } catch (e) { /* not json */ }
-  return String(body || "").replace(/\s+/g, " ").slice(0, 160);
-}
-
 async function runGemini(spec) {
   const apiKey = deps.env().GEMINI_API_KEY;
   if (!apiKey) throw new HttpError(500, "AI isn't set up yet: GEMINI_API_KEY is missing on the server.");
+  const generationConfig = { maxOutputTokens: spec.maxOut };
+  if (spec.json) generationConfig.responseMimeType = "application/json";
+  // Turn off "thinking" on 2.5 models so the whole token budget goes to the answer (faster too).
+  if (/^gemini-2\.5/.test(spec.model)) generationConfig.thinkingConfig = { thinkingBudget: 0 };
 
-  let last = null; // { model, status, msg } of the most recent failure
-  for (const model of spec.models) {
-    const generationConfig = { maxOutputTokens: spec.maxOut };
-    if (spec.json) generationConfig.responseMimeType = "application/json";
-    // Turn off "thinking" on 2.5 models so the whole token budget goes to the answer (faster too).
-    if (/^gemini-2\.5/.test(model)) generationConfig.thinkingConfig = { thinkingBudget: 0 };
-
-    let res;
-    try {
-      res = await deps.fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
-        body: JSON.stringify({ systemInstruction: { parts: [{ text: spec.system }] }, contents: spec.contents, generationConfig }),
-      });
-    } catch (err) {
-      console.error("Gemini request failed:", model, err);
-      last = { model, status: 0, msg: "network error" };
-      continue;
-    }
-    if (res.ok) {
-      const out = await res.json();
-      const parts = (out.candidates && out.candidates[0] && out.candidates[0].content && out.candidates[0].content.parts) || [];
-      const text = parts.filter((p) => !p.thought).map((p) => p.text || "").join("\n").trim();
-      if (text) return text;
-      const why = (out.candidates && out.candidates[0] && out.candidates[0].finishReason) || (out.promptFeedback && out.promptFeedback.blockReason) || "empty answer";
-      console.error("Gemini empty answer", model, why);
-      last = { model, status: 200, msg: `no text (${why})` };
-      continue;
-    }
-    const body = await res.text().catch(() => "");
-    const msg = googleMessage(body);
-    console.error("Gemini error", model, res.status, body.slice(0, 500));
-    last = { model, status: res.status, msg };
-    // A bad key will fail on every model, so stop right away.
-    if (res.status === 401 || res.status === 403 || (res.status === 400 && /API key/i.test(body))) {
-      throw new HttpError(500, "AI key is invalid or not allowed. Check GEMINI_API_KEY on the server.");
-    }
-    // Anything else (model missing, overloaded, per-model limit, bad option): try the next model name.
+  let res;
+  try {
+    res = await deps.fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(spec.model)}:generateContent`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: spec.system }] }, contents: spec.contents, generationConfig }),
+    });
+  } catch (err) {
+    console.error("Gemini request failed:", err);
+    throw new HttpError(502, "Couldn't reach the AI service.");
   }
-
-  if (last && last.status === 429) throw new HttpError(429, "The free AI limit was reached for now. Try again in a bit (daily limits reset around 12:30 PM IST).");
-  if (last && last.status === 404) throw new HttpError(500, "No Gemini model is available for this key. Set GEMINI_MODEL_SMART and GEMINI_MODEL_FAST in Vercel to a model listed in Google AI Studio.");
-  throw new HttpError(502, last ? `AI service error (${last.model}, ${last.status || "no reply"}): ${last.msg}` : "AI service error.");
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    console.error("Gemini error", res.status, body.slice(0, 500));
+    if (res.status === 400 && /API key/i.test(body)) throw new HttpError(500, "AI key is invalid. Check GEMINI_API_KEY on the server.");
+    if (res.status === 401 || res.status === 403) throw new HttpError(500, "AI key is invalid or not allowed. Check GEMINI_API_KEY on the server.");
+    if (res.status === 404) throw new HttpError(500, "AI model name isn't available. Change GEMINI_MODEL_SMART / GEMINI_MODEL_FAST.");
+    if (res.status === 429) throw new HttpError(429, "The free AI limit was reached for now. Try again in a bit (daily limits reset around 12:30 PM IST).");
+    throw new HttpError(502, "AI service error.");
+  }
+  const out = await res.json();
+  const parts = (out.candidates && out.candidates[0] && out.candidates[0].content && out.candidates[0].content.parts) || [];
+  return parts.map((p) => p.text || "").join("\n").trim();
 }
 
 export async function process_(body, authHeader) {

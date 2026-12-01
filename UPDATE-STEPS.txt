@@ -1,0 +1,10 @@
+Copy these 4 files into your fit-tracker-app folder, replacing the old ones:
+  api\ai.js
+  src\App.jsx
+  src\AiFeatures.jsx
+  src\foodDb.js   (new file)
+Then open cmd in that folder and run:
+  git add -A
+  git commit -m "Faster AI, food menu, watch and health"
+  git push
+Wait for Vercel to show Ready, then refresh the app.
