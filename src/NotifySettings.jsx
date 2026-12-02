@@ -5,7 +5,7 @@ import { loadJSON, saveJSON } from "./lib/storage";
 // Extra reminder options shown inside Settings > Reminders. Saved as "water-reminder";
 // the background reminder job (api/cron.js) reads it.
 export default function NotifySettings({ theme }) {
-  const [wr, setWr] = useState({ everyMin: 0, from: "07:00", to: "22:00" });
+  const [wr, setWr] = useState({ everyMin: 120, from: "07:00", to: "22:00", meals: { Breakfast: "08:00", Lunch: "13:00", Dinner: "20:00" } });
   const [msg, setMsg] = useState("");
   const inputStyle = inputStyleBase(theme);
   useEffect(() => { (async () => { const v = await loadJSON("water-reminder", null); if (v) setWr((p) => ({ ...p, ...v })); })(); }, []);
@@ -28,16 +28,25 @@ export default function NotifySettings({ theme }) {
     <div style={{ marginTop: 6, marginBottom: 8 }}>
       <div style={{ fontSize: 12, color: theme.muted, marginBottom: 6 }}>💧 Water reminder every</div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 8 }}>
-        <select style={{ ...inputStyle, width: 120 }} value={wr.everyMin} onChange={(e) => update({ everyMin: Number(e.target.value) })}>
-          <option value={0}>Smart (default)</option><option value={30}>30 min</option><option value={45}>45 min</option>
-          <option value={60}>1 hour</option><option value={90}>1.5 hours</option><option value={120}>2 hours</option>
+        <select style={{ ...inputStyle, width: 120 }} value={wr.everyMin || 120} onChange={(e) => update({ everyMin: Number(e.target.value) })}>
+          <option value={60}>1 hour</option><option value={90}>1.5 hours</option>
+          <option value={120}>2 hours (default)</option><option value={180}>3 hours</option>
         </select>
         <span style={{ fontSize: 12, color: theme.muted }}>from</span>
         <input type="time" style={{ ...inputStyle, width: 100 }} value={wr.from} onChange={(e) => update({ from: e.target.value })} />
         <span style={{ fontSize: 12, color: theme.muted }}>to</span>
         <input type="time" style={{ ...inputStyle, width: 100 }} value={wr.to} onChange={(e) => update({ to: e.target.value })} />
       </div>
-      <div style={{ fontSize: 11, color: theme.muted, marginBottom: 8 }}>Stops for the day once you reach your water goal. Habit and task reminders use the "Remind me" time you set on each one.</div>
+      <div style={{ fontSize: 12, color: theme.muted, marginBottom: 6 }}>🍽️ Meal reminders (clear a time to turn it off)</div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+        {["Breakfast", "Lunch", "Dinner"].map((t) => (
+          <div key={t}>
+            <div style={{ fontSize: 11, color: theme.muted }}>{t}</div>
+            <input type="time" style={{ ...inputStyle, width: 100 }} value={(wr.meals && wr.meals[t]) || ""} onChange={(e) => update({ meals: { ...(wr.meals || {}), [t]: e.target.value } })} />
+          </div>
+        ))}
+      </div>
+      <div style={{ fontSize: 11, color: theme.muted, marginBottom: 8 }}>Water stops for the day once you reach your goal. A meal reminder is skipped if you already logged that meal. Habit and task reminders use the "Remind me" time you set on each one.</div>
       <button onClick={test} style={{ padding: "7px 12px", borderRadius: 8, border: `1px solid ${theme.border}`, background: "transparent", color: theme.text, fontSize: 12, cursor: "pointer" }}>Send test notification</button>
       {msg && <span style={{ fontSize: 12, color: theme.muted, marginLeft: 8 }}>{msg}</span>}
     </div>

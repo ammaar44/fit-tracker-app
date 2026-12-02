@@ -4,8 +4,8 @@
 import admin from "firebase-admin";
 
 const TZ = "Asia/Kolkata";
-const WINDOW_MIN = 10; // a reminder still fires if the cron call is up to 10 minutes late
-const MEAL_DEADLINES = { Breakfast: 10, Lunch: 15, Dinner: 22 };
+const WINDOW_MIN = 15; // a reminder still fires if the timer call is up to 15 minutes late (timer runs every 15 min)
+const MEAL_TIMES = { Breakfast: "08:00", Lunch: "13:00", Dinner: "20:00" }; // defaults, changeable in the app
 const GETDAY_TO_KEY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 let app;
@@ -64,10 +64,10 @@ async function run() {
         if (dead.length) await db.collection("users").doc(uid).collection("data").doc("push-tokens").set({ tokens: admin.firestore.FieldValue.arrayRemove(...dead) }, { merge: true });
       };
 
-      const [meals, water, settings, habits, habitLog, workoutLog, plan, tasks, flags, wr] = await Promise.all([
+      const [meals, water, settings, habits, habitLog, , , tasks, flags, wr] = await Promise.all([
         read(uid, `meals:${dateStr}`, []), read(uid, `water:${dateStr}`, { ml: 0 }), read(uid, "settings", {}),
-        read(uid, "habits", []), read(uid, `habit-log:${dateStr}`, { completed: [] }), read(uid, `workout-log:${dateStr}`, { completed: [] }),
-        read(uid, "workout-plan", {}), read(uid, "tasks", []), read(uid, `reminders-sent:${dateStr}`, {}), read(uid, "water-reminder", {}),
+        read(uid, "habits", []), read(uid, `habit-log:${dateStr}`, { completed: [] }), null,
+        null, read(uid, "tasks", []), read(uid, `reminders-sent:${dateStr}`, {}), read(uid, "water-reminder", {}),
       ]);
       const next = { ...flags }; let changed = false;
       const once = async (key, fn) => { if (next[key]) return; next[key] = true; changed = true; await fn(); };
@@ -75,33 +75,19 @@ async function run() {
       for (const t of tasks) if (t.remindAt && !t.done && isDue(nowMin, t.remindAt)) await once(`task_${t.id}_${t.remindAt}`, () => push("Task reminder", t.text, `task-${t.id}`));
       for (const h of habits) if (h.remindAt && !(habitLog.completed || []).includes(h.id) && isDue(nowMin, h.remindAt)) await once(`habit_${h.id}_${h.remindAt}`, () => push("Habit reminder", `Time for: ${h.name}`, `habit-${h.id}`));
 
-      for (const [type, dl] of Object.entries(MEAL_DEADLINES)) {
-        if (!meals.some((m) => m.type === type) && hour >= dl && hour < dl + 3) await once(`meal_${type}`, () => push("Meal not logged", `You haven't logged your ${type.toLowerCase()} yet today.`, `meal-${type}`));
+      const mealTimes = { ...MEAL_TIMES, ...(wr.meals || {}) };
+      for (const [type, at] of Object.entries(mealTimes)) {
+        if (at && isDue(nowMin, at) && !meals.some((m) => m.type === type)) await once(`meal_${type}_${at}`, () => push(`Time for ${type.toLowerCase()} 🍽️`, `Eat and log your ${type.toLowerCase()} in Fit Tracker.`, `meal-${type}`));
       }
 
       const goal = settings.waterGoal || 3000;
-      const every = Number(wr.everyMin) || 0;
-      if (every >= 15) {
-        const from = toMin(wr.from || "07:00"), to = toMin(wr.to || "22:00");
-        if (nowMin >= from && nowMin <= to && (water.ml || 0) < goal) {
-          const slot = Math.floor((nowMin - from) / every);
-          const slotStart = from + slot * every;
-          if (nowMin - slotStart < WINDOW_MIN) await once(`waterint_${slot}`, () => push("Time to drink water 💧", `${water.ml || 0}/${goal} ml so far. Have a glass now.`, "water"));
-        }
-      } else {
-        const expected = Math.min(1, Math.max(0, (hour - 8) / 12)) * goal;
-        if (hour >= 8 && hour <= 20 && hour % 2 === 0 && nowMin % 60 < WINDOW_MIN && (water.ml || 0) < expected) await once(`water_${hour}`, () => push("Water reminder", `You're behind on water today. ${water.ml || 0}/${goal} ml so far.`, "water"));
+      const every = Math.max(30, Number(wr.everyMin) || 120); // default: every 2 hours
+      const from = toMin(wr.from || "07:00"), to = toMin(wr.to || "22:00");
+      if (nowMin >= from && nowMin <= to && (water.ml || 0) < goal) {
+        const slot = Math.floor((nowMin - from) / every);
+        if (nowMin - (from + slot * every) < WINDOW_MIN) await once(`waterint_${slot}`, () => push("Time to drink water 💧", `${water.ml || 0}/${goal} ml so far. Have a glass now.`, "water"));
       }
 
-      if (hour === 20 && nowMin % 60 < WINDOW_MIN) {
-        await once("evening", async () => {
-          const dayKey = GETDAY_TO_KEY[new Date(dateStr + "T00:00:00Z").getUTCDay()];
-          const ex = (plan[dayKey] && plan[dayKey].exercises) || [];
-          const done = (workoutLog.completed || []).filter((id) => ex.some((e) => e.id === id)).length;
-          if (ex.length && done < ex.length) await push("Workout not done", `${done}/${ex.length} exercises completed today.`, "workout");
-          if (habits.length && (habitLog.completed || []).length < habits.length) await push("Habits not done", `${(habitLog.completed || []).length}/${habits.length} habits completed today.`, "habits");
-        });
-      }
       if (changed) await write(uid, `reminders-sent:${dateStr}`, next);
     }
   } while (pageToken);
