@@ -9,12 +9,12 @@ importScripts("https://www.gstatic.com/firebasejs/10.13.0/firebase-messaging-com
 // They are safe to expose publicly (same as firebase.js) — fill them in with the SAME values
 // from your .env file.
 firebase.initializeApp({
-  apiKey: "REPLACE_WITH_VITE_FIREBASE_API_KEY",
-  authDomain: "REPLACE_WITH_VITE_FIREBASE_AUTH_DOMAIN",
-  projectId: "REPLACE_WITH_VITE_FIREBASE_PROJECT_ID",
-  storageBucket: "REPLACE_WITH_VITE_FIREBASE_STORAGE_BUCKET",
-  messagingSenderId: "REPLACE_WITH_VITE_FIREBASE_MESSAGING_SENDER_ID",
-  appId: "REPLACE_WITH_VITE_FIREBASE_APP_ID",
+  apiKey: "AIzaSyAVFppZTZQyOxCzvrVJs4WCMa9EK_jD7IM",
+  authDomain: "fit-traker-58887.firebaseapp.com",
+  projectId: "fit-traker-58887",
+  storageBucket: "fit-traker-58887.firebasestorage.app",
+  messagingSenderId: "394263401800",
+  appId: "1:394263401800:web:605ad583b12cd0f7018f7d",
 });
 
 const messaging = firebase.messaging();
