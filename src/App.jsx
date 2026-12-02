@@ -47,6 +47,7 @@ function dayKeyFor(dateStr) { const d = new Date(dateStr + "T00:00:00"); return 
 function niceDate(dateStr) { const d = new Date(dateStr + "T00:00:00"); return d.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" }); }
 
 import { loadJSON, saveJSON } from "./lib/storage";
+import NotifySettings from "./NotifySettings";
 import { AiTab, ScanMeal, ScanExercise, SmartFocus, FoodBrowser, WorkoutAI, HabitPlanner } from "./AiFeatures";
 
 // South Indian meal presets, grouped by meal time. calories are an average estimate
@@ -1117,6 +1118,7 @@ function SettingsPanel({ theme, themeKey, changeTheme, waterGoal, changeWaterGoa
         ) : (
           <button onClick={enablePushNotifications} style={{ padding: "9px 14px", borderRadius: 8, border: "none", background: theme.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: "pointer", marginBottom: 8 }}>Enable push notifications</button>
         )}
+        {notifPermission === "granted" && <NotifySettings theme={theme} />}
       </div>
     </div>
   );
