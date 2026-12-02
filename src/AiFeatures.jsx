@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef } from "react";
-import { Camera, Sparkles, Eye, Send, Check, X, Plus, Dumbbell, CalendarClock, GraduationCap, Image as ImageIcon, Square as StopIcon, Play } from "lucide-react";
+import { Camera, Sparkles, Eye, Send, Check, X, Plus, Dumbbell, CalendarClock, GraduationCap, Image as ImageIcon, Square as StopIcon, Play, Minus, Heart, Footprints, Watch, Search } from "lucide-react";
 import { Card, Pill, IconBtn, SectionTitle, inputStyleBase, dashedBtn, PrimaryBtn, GhostBtn, ErrorText, Label } from "./ui";
 import { callAI, fileToBase64, videoFrame, sigDiff } from "./lib/ai";
 import { loadJSON, saveJSON } from "./lib/storage";
+import { CUISINES, FOOD_DB, searchFoods } from "./foodDb";
 
 const DAY_KEYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const GETDAY_TO_KEY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -116,6 +117,232 @@ export function ScanMeal({ theme, onAdd }) {
       )}
       <div style={{ fontSize: 10, color: theme.muted }}>AI estimates are approximate. Photos go to Google's free Gemini AI (which may use them to improve its products) and aren't saved by this app.</div>
     </div>
+  );
+}
+
+
+/* ======================= Big food menu: all cuisines + AI search ======================= */
+export function FoodBrowser({ theme, onAdd }) {
+  const [type, setType] = useState(defaultMealType());
+  const [cuisine, setCuisine] = useState(CUISINES[0]);
+  const [q, setQ] = useState("");
+  const [selected, setSelected] = useState(null);
+  const [qty, setQty] = useState(1);
+  const [aiItems, setAiItems] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const inputStyle = inputStyleBase(theme);
+  const searching = q.trim().length > 0;
+  const list = searching ? searchFoods(q) : FOOD_DB[cuisine] || [];
+
+  const askAI = async () => {
+    setBusy(true); setError(""); setAiItems([]);
+    const res = await callAI("food", { query: q.trim() });
+    setBusy(false);
+    if (!res.ok) { setError(res.error); return; }
+    const d = res.data || {};
+    const items = (Array.isArray(d.items) ? d.items : []).map((it) => ({
+      name: String(it.name || q).slice(0, 60), unit: it.portion || "serving", cuisine: "AI",
+      calories: clampInt(it.calories, 0, 5000, 0), protein_g: clampInt(it.protein_g, 0, 500, 0),
+      carbs_g: clampInt(it.carbs_g, 0, 800, 0), fat_g: clampInt(it.fat_g, 0, 500, 0),
+    }));
+    if (!items.length) setError("AI couldn't find that dish. Try a simpler name.");
+    setAiItems(items);
+  };
+  const row = (item, key) => {
+    const active = selected && selected.name === item.name && selected.unit === item.unit;
+    return (
+      <div key={key} onClick={() => { setSelected(item); setQty(1); }} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 10px", borderRadius: 10, cursor: "pointer", background: active ? theme.surface2 : "transparent", border: `1px solid ${active ? theme.accent : theme.border}` }}>
+        <div>
+          <div style={{ fontSize: 13, fontWeight: 600 }}>{item.name}</div>
+          <div style={{ fontSize: 11, color: theme.muted }}>~{item.calories} kcal / {item.unit}{searching && item.cuisine !== "AI" ? ` · ${item.cuisine}` : ""} · P{item.protein_g}</div>
+        </div>
+        {active && <Check size={16} color={theme.accent} />}
+      </div>
+    );
+  };
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 6 }}>
+      <select style={inputStyle} value={type} onChange={(e) => setType(e.target.value)}>{["Breakfast", "Lunch", "Dinner", "Snack"].map((t) => <option key={t}>{t}</option>)}</select>
+      <div style={{ position: "relative" }}>
+        <input style={{ ...inputStyle, width: "100%", boxSizing: "border-box" }} placeholder="Search any food (e.g. paneer, sushi, shawarma)" value={q} onChange={(e) => { setQ(e.target.value); setAiItems([]); setError(""); setSelected(null); }} />
+      </div>
+      {!searching && (
+        <div style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 4 }}>
+          {CUISINES.map((c) => <Pill key={c} theme={theme} active={cuisine === c} onClick={() => { setCuisine(c); setSelected(null); }} style={{ padding: "5px 10px", fontSize: 11, whiteSpace: "nowrap", flexShrink: 0 }}>{c}</Pill>)}
+        </div>
+      )}
+      <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 260, overflowY: "auto" }}>
+        {list.map((it, i) => row(it, `l${i}`))}
+        {searching && list.length === 0 && <div style={{ fontSize: 12, color: theme.muted }}>Not in the menu. Ask AI below.</div>}
+        {aiItems.map((it, i) => row(it, `a${i}`))}
+      </div>
+      {searching && (
+        <PrimaryBtn theme={theme} onClick={askAI} disabled={busy} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
+          <Sparkles size={14} /> {busy ? "Asking AI…" : `Find "${q.trim().slice(0, 24)}" with AI`}
+        </PrimaryBtn>
+      )}
+      <ErrorText>{error}</ErrorText>
+      {selected && (
+        <div style={{ background: theme.surface2, borderRadius: 10, padding: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+            <span style={{ fontSize: 12, color: theme.muted }}>Quantity ({selected.unit})</span>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <IconBtn theme={theme} onClick={() => setQty((v) => Math.max(1, v - 1))}><Minus size={12} /></IconBtn>
+              <span style={{ fontWeight: 700, fontSize: 14, minWidth: 16, textAlign: "center" }}>{qty}</span>
+              <IconBtn theme={theme} onClick={() => setQty((v) => v + 1)}><Plus size={12} /></IconBtn>
+            </div>
+          </div>
+          <div style={{ fontSize: 12, color: theme.muted }}>≈ {selected.calories * qty} kcal · P{selected.protein_g * qty} · C{selected.carbs_g * qty} · F{selected.fat_g * qty}</div>
+          <PrimaryBtn theme={theme} onClick={() => { onAdd({ name: qty > 1 ? `${selected.name} ×${qty}` : selected.name, type, calories: selected.calories * qty, protein_g: selected.protein_g * qty, carbs_g: selected.carbs_g * qty, fat_g: selected.fat_g * qty }); setSelected(null); setQty(1); }}>Add to log</PrimaryBtn>
+        </div>
+      )}
+      {searching && <div style={{ fontSize: 10, color: theme.muted }}>AI search sends only the dish name to Google's free Gemini AI. Values are estimates.</div>}
+    </div>
+  );
+}
+
+/* ======================= Watch & health: steps, heart rate, sleep ======================= */
+const isoDay = (offset = 0) => { const d = new Date(); d.setDate(d.getDate() - offset); return d.toISOString().slice(0, 10); };
+const HEALTH_FIELDS = [
+  ["steps", "Steps", 0, 100000], ["heart_rate", "Heart rate (bpm)", 20, 250], ["sleep_hours", "Sleep (hours)", 0, 24],
+  ["calories_burned", "Calories burned", 0, 10000], ["distance_km", "Distance (km)", 0, 200], ["active_minutes", "Active minutes", 0, 1440],
+];
+
+export function HealthSync({ theme }) {
+  const date = isoDay(0);
+  const [data, setData] = useState({});
+  const [goal, setGoal] = useState(8000);
+  const [history, setHistory] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+  const [live, setLive] = useState(null); // live BLE heart rate
+  const [bleState, setBleState] = useState("idle");
+  const bleRef = useRef(null);
+  const fileRef = useRef(null);
+  const inputStyle = inputStyleBase(theme);
+  const canBle = typeof navigator !== "undefined" && !!navigator.bluetooth;
+
+  const refreshHistory = async () => {
+    const days = [];
+    for (let i = 0; i < 7; i++) { const d = isoDay(i); const v = await loadJSON(`health:${d}`, null); days.push({ d, v }); }
+    setHistory(days.reverse());
+  };
+  useEffect(() => { (async () => {
+    setData((await loadJSON(`health:${date}`, {})) || {});
+    const g = await loadJSON("health-goal", 8000); if (Number(g) > 0) setGoal(Number(g));
+    refreshHistory();
+  })(); return () => { try { bleRef.current && bleRef.current.gatt && bleRef.current.gatt.disconnect(); } catch (e) {} }; }, []); // eslint-disable-line
+
+  const save = async (next) => { setData(next); await saveJSON(`health:${date}`, next); refreshHistory(); };
+  const setField = (k, v) => { const next = { ...data }; if (v === "" || v == null) delete next[k]; else next[k] = Number(v); save(next); };
+
+  const onScreenshot = async (e) => {
+    const f = e.target.files && e.target.files[0]; e.target.value = "";
+    if (!f) return;
+    setBusy(true); setError(""); setNote("");
+    try {
+      const b64 = await fileToBase64(f);
+      const res = await callAI("health", { image: b64 });
+      if (!res.ok) { setError(res.error); setBusy(false); return; }
+      const d = res.data || {};
+      if (d.is_health_screen === false) { setError("That doesn't look like a watch or health app screen."); setBusy(false); return; }
+      const next = { ...data }; let n = 0;
+      for (const [k, , lo, hi] of HEALTH_FIELDS) {
+        const v = Number(d[k]);
+        if (d[k] != null && Number.isFinite(v) && v >= lo && v <= hi) { next[k] = v; n++; }
+      }
+      if (n) { await save(next); setNote(`Read ${n} value${n > 1 ? "s" : ""} from your screenshot. Check them below.`); }
+      else setError("I couldn't read any numbers. Try a clearer screenshot.");
+    } catch (err) { setError("Couldn't read that image. Try again."); }
+    setBusy(false);
+  };
+
+  const connectHR = async () => {
+    setError(""); setBleState("connecting");
+    try {
+      const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: ["heart_rate"] }] });
+      bleRef.current = dev;
+      dev.addEventListener("gattserverdisconnected", () => { setBleState("idle"); });
+      const server = await dev.gatt.connect();
+      const svc = await server.getPrimaryService("heart_rate");
+      const ch = await svc.getCharacteristic("heart_rate_measurement");
+      await ch.startNotifications();
+      ch.addEventListener("characteristicvaluechanged", (ev) => {
+        const dv = ev.target.value; const flags = dv.getUint8(0);
+        const bpm = flags & 1 ? dv.getUint16(1, true) : dv.getUint8(1);
+        if (bpm > 20 && bpm < 250) setLive(bpm);
+      });
+      setBleState("connected");
+    } catch (err) {
+      setBleState("idle");
+      if (err && err.name !== "NotFoundError") setError("Couldn't connect. On your watch, turn on 'Heart rate broadcast' (or similar), then try again.");
+    }
+  };
+  const disconnectHR = () => { try { bleRef.current && bleRef.current.gatt && bleRef.current.gatt.disconnect(); } catch (e) {} setBleState("idle"); setLive(null); };
+
+  const steps = Number(data.steps) || 0;
+  const pct = Math.max(0, Math.min(100, Math.round((steps / goal) * 100)));
+  const maxSteps = Math.max(goal, ...history.map((h) => Number(h.v && h.v.steps) || 0));
+
+  return (
+    <Card theme={theme}>
+      <SectionTitle theme={theme} icon={Watch}>Watch & health</SectionTitle>
+      <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 10 }}>
+        <Footprints size={22} color={theme.accent} />
+        <div style={{ flex: 1 }}>
+          <div style={{ fontSize: 22, fontWeight: 700 }}>{steps.toLocaleString()} <span style={{ fontSize: 12, fontWeight: 500, color: theme.muted }}>/ {goal.toLocaleString()} steps</span></div>
+          <div style={{ height: 6, borderRadius: 4, background: theme.surface2, marginTop: 4, overflow: "hidden" }}><div style={{ width: `${pct}%`, height: "100%", background: theme.accent }} /></div>
+        </div>
+      </div>
+
+      <input ref={fileRef} type="file" accept="image/*" style={{ display: "none" }} onChange={onScreenshot} />
+      <PrimaryBtn theme={theme} onClick={() => fileRef.current && fileRef.current.click()} disabled={busy} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, marginBottom: 8 }}>
+        <ImageIcon size={15} /> {busy ? "Reading screenshot…" : "Import from watch app screenshot"}
+      </PrimaryBtn>
+      <div style={{ fontSize: 11, color: theme.muted, marginBottom: 10 }}>Works with any watch or band (Noise, boAt, Fitbit, Mi, Apple Health, Samsung, Google Fit…). Open its app, take a screenshot of today's steps / sleep, and pick it here.</div>
+      {note && <div style={{ fontSize: 12, color: theme.accent, marginBottom: 8 }}>{note}</div>}
+      <ErrorText>{error}</ErrorText>
+
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 10 }}>
+        {HEALTH_FIELDS.map(([k, label, lo, hi]) => (
+          <div key={k}>
+            <Label theme={theme}>{label}</Label>
+            <input style={inputStyle} type="number" inputMode="decimal" min={lo} max={hi} value={data[k] == null ? "" : data[k]} placeholder="—" onChange={(e) => setField(k, e.target.value)} />
+          </div>
+        ))}
+      </div>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
+        <span style={{ fontSize: 12, color: theme.muted }}>Daily step goal</span>
+        <input style={{ ...inputStyle, width: 90 }} type="number" value={goal} onChange={(e) => { const v = Math.max(0, Number(e.target.value) || 0); setGoal(v || 1); saveJSON("health-goal", v || 1); }} />
+      </div>
+
+      <div style={{ background: theme.surface2, borderRadius: 10, padding: 10, marginBottom: 12 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <Heart size={16} color={theme.accent} />
+          <div style={{ flex: 1, fontSize: 13, fontWeight: 600 }}>{bleState === "connected" ? (live ? `${live} bpm (live)` : "Connected, waiting for heart rate…") : "Live heart rate (Bluetooth)"}</div>
+          {bleState === "connected"
+            ? <>
+                {live && <GhostBtn theme={theme} onClick={() => setField("heart_rate", live)} style={{ padding: "5px 9px", fontSize: 11 }}>Save</GhostBtn>}
+                <GhostBtn theme={theme} onClick={disconnectHR} style={{ padding: "5px 9px", fontSize: 11 }}>Stop</GhostBtn>
+              </>
+            : <GhostBtn theme={theme} onClick={connectHR} disabled={!canBle || bleState === "connecting"} style={{ padding: "5px 9px", fontSize: 11 }}>{bleState === "connecting" ? "Connecting…" : "Connect"}</GhostBtn>}
+        </div>
+        <div style={{ fontSize: 10, color: theme.muted, marginTop: 6 }}>
+          {canBle ? "Needs a watch that can broadcast heart rate over Bluetooth (turn on 'Heart rate broadcast' on the watch). Steps can't be read this way." : "Live heart rate needs Chrome on Android or a computer. Use the screenshot import or type the numbers instead."}
+        </div>
+      </div>
+
+      <div style={{ display: "flex", alignItems: "flex-end", gap: 6, height: 64 }}>
+        {history.map((h) => { const v = Number(h.v && h.v.steps) || 0; return (
+          <div key={h.d} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}>
+            <div style={{ width: "100%", height: Math.max(3, Math.round((v / maxSteps) * 46)), background: v >= goal ? theme.accent : theme.surface2, border: `1px solid ${theme.border}`, borderRadius: 4 }} title={`${v} steps`} />
+            <div style={{ fontSize: 9, color: theme.muted }}>{new Date(h.d + "T00:00:00").toLocaleDateString(undefined, { weekday: "narrow" })}</div>
+          </div>); })}
+      </div>
+      <div style={{ fontSize: 10, color: theme.muted, marginTop: 6, textAlign: "center" }}>Last 7 days of steps. Screenshots go to Google's free Gemini AI and aren't saved by this app.</div>
+    </Card>
   );
 }
 
@@ -673,11 +900,219 @@ function TimetableBuilder({ theme, ctx, plan, addTasks }) {
 }
 
 /* ======================= The AI tab ======================= */
+
+/* ======================= Live workout coach (camera form check) ======================= */
+function speak(text) {
+  try {
+    if (!window.speechSynthesis || !text) return;
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text); u.rate = 1.02; u.lang = "en-IN";
+    window.speechSynthesis.speak(u);
+  } catch (e) { /* voice not available */ }
+}
+const FORM_COLOR = { good: "#2fb344", fix: "#f59f00", rest: "#8a8f9c", away: "#8a8f9c", phone: "#e5484d", unclear: "#8a8f9c" };
+const FORM_LABEL = { good: "Good form", fix: "Fix this", rest: "Resting", away: "Not in view", phone: "On phone", unclear: "Can't see well" };
+
+export function WorkoutCoach({ theme, defaultExercise }) {
+  const [running, setRunning] = useState(false);
+  const [consent, setConsent] = useState(false);
+  const [exercise, setExercise] = useState(defaultExercise || "");
+  const [facing, setFacing] = useState("user");
+  const [voice, setVoice] = useState(true);
+  const [now, setNow] = useState(null);
+  const [log, setLog] = useState([]);
+  const [stats, setStats] = useState({ checks: 0, good: 0, fix: 0, phone: 0 });
+  const [summary, setSummary] = useState(null);
+  const [camError, setCamError] = useState("");
+  const [aiError, setAiError] = useState("");
+  const videoRef = useRef(null);
+  const s = useRef({ running: false, busy: false, stream: null, timer: null, lastSpoken: "", lastSpokeAt: 0, phoneRun: 0, issues: {}, exercise: "", voice: true, last: "" }).current;
+  s.exercise = exercise; s.voice = voice;
+
+  useEffect(() => { (async () => { const c = await loadJSON("ai-camera-consent", null); if (c && c.ok) setConsent(true); })(); }, []);
+  const stopAll = () => {
+    s.running = false; clearInterval(s.timer); s.timer = null;
+    if (s.stream) s.stream.getTracks().forEach((t) => t.stop());
+    s.stream = null; if (videoRef.current) videoRef.current.srcObject = null;
+    try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch (e) {}
+  };
+  useEffect(() => () => stopAll(), []); // eslint-disable-line
+
+  const check = async () => {
+    if (!s.running || s.busy || !videoRef.current) return;
+    const frame = videoFrame(videoRef.current, 512, 0.6);
+    if (!frame) return;
+    s.busy = true;
+    const res = await callAI("form", { image: frame.image, exercise: s.exercise, lastFeedback: s.last });
+    s.busy = false;
+    if (!s.running) return;
+    if (!res.ok) { setAiError(res.error); return; }
+    setAiError("");
+    const d = res.data || {};
+    setNow(d);
+    s.last = d.feedback || s.last;
+    setStats((p) => ({ checks: p.checks + 1, good: p.good + (d.state === "good" ? 1 : 0), fix: p.fix + (d.state === "fix" ? 1 : 0), phone: p.phone }));
+    if (d.state === "fix" && d.issue) s.issues[d.issue] = (s.issues[d.issue] || 0) + 1;
+    setLog((l) => (d.feedback && (d.state === "fix" || d.state === "phone") ? [{ t: Date.now(), state: d.state, text: d.feedback }, ...l].slice(0, 6) : l));
+
+    let say = "";
+    if (d.state === "phone") {
+      s.phoneRun += 1;
+      if (s.phoneRun === 2) { say = "Phone down. Focus on your set."; setStats((p) => ({ ...p, phone: p.phone + 1 })); try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) {} }
+    } else {
+      s.phoneRun = 0;
+      if (d.state === "fix" || d.state === "unclear") say = d.feedback;
+      else if (d.state === "good" && Date.now() - s.lastSpokeAt > 40000) say = d.feedback || "Nice form.";
+    }
+    if (say && s.voice && say !== s.lastSpoken) { speak(say); s.lastSpoken = say; s.lastSpokeAt = Date.now(); }
+  };
+
+  const start = async () => {
+    setCamError(""); setSummary(null); setLog([]); setNow(null); setAiError("");
+    s.issues = {}; s.phoneRun = 0; s.lastSpoken = ""; s.last = "";
+    setStats({ checks: 0, good: 0, fix: 0, phone: 0 });
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error("unsupported");
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+      s.stream = stream;
+      const v = videoRef.current; v.srcObject = stream; await v.play().catch(() => {});
+    } catch (e) {
+      setCamError(e && e.name === "NotAllowedError" ? "Camera permission is blocked. Allow camera access for this site in your browser settings." : "Couldn't open the camera on this device.");
+      return;
+    }
+    s.running = true; setRunning(true);
+    setTimeout(check, 1500);
+    s.timer = setInterval(check, 5000);
+  };
+  const stop = () => {
+    const issues = Object.entries(s.issues).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k]) => k);
+    stopAll(); setRunning(false); setNow(null);
+    setSummary((prev) => ({ issues }));
+  };
+  const acceptConsent = () => { setConsent(true); saveJSON("ai-camera-consent", { ok: true, at: Date.now() }); };
+  const inputStyle = inputStyleBase(theme);
+  const color = now ? FORM_COLOR[now.state] : theme.border;
+
+  return (
+    <Card theme={theme}>
+      <SectionTitle theme={theme} icon={Eye}>Live workout coach</SectionTitle>
+      {!consent && !running ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <div style={{ fontSize: 12, color: theme.muted }}>Prop your phone so your whole body is in view. Every few seconds one small snapshot is sent to Google's free Gemini AI (which may use it to improve its products). Nothing is saved by this app. Not a substitute for a real trainer.</div>
+          <PrimaryBtn theme={theme} onClick={acceptConsent}>I understand, enable camera coaching</PrimaryBtn>
+        </div>
+      ) : (
+        <>
+          <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
+            <input style={{ ...inputStyle, flex: 1 }} placeholder="Exercise (optional) e.g. squat" value={exercise} onChange={(e) => setExercise(e.target.value)} />
+            <select style={{ ...inputStyle, width: 110 }} value={facing} onChange={(e) => setFacing(e.target.value)} disabled={running}>
+              <option value="user">Front cam</option><option value="environment">Back cam</option>
+            </select>
+          </div>
+          <div style={{ position: "relative", borderRadius: 12, overflow: "hidden", border: `3px solid ${color}`, background: "#000", display: running ? "block" : "none" }}>
+            <video ref={videoRef} playsInline muted style={{ width: "100%", display: "block", transform: facing === "user" ? "scaleX(-1)" : "none" }} />
+            {now && (
+              <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, padding: "8px 10px", background: "rgba(0,0,0,0.65)", color: "#fff" }}>
+                <div style={{ fontSize: 11, fontWeight: 700, color }}>{FORM_LABEL[now.state]}{now.exercise ? ` · ${now.exercise}` : ""}</div>
+                <div style={{ fontSize: 14, fontWeight: 600 }}>{now.feedback}</div>
+              </div>
+            )}
+          </div>
+          <ErrorText>{camError || aiError}</ErrorText>
+          <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center" }}>
+            {!running
+              ? <PrimaryBtn theme={theme} onClick={start} style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}><Play size={14} /> Start coaching</PrimaryBtn>
+              : <PrimaryBtn theme={theme} onClick={stop} style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}><StopIcon size={14} /> Stop</PrimaryBtn>}
+            <label style={{ fontSize: 12, color: theme.muted, display: "flex", alignItems: "center", gap: 4 }}><input type="checkbox" checked={voice} onChange={(e) => setVoice(e.target.checked)} /> Voice</label>
+          </div>
+          {running && <div style={{ fontSize: 11, color: theme.muted, marginTop: 6 }}>Checks: {stats.checks} · Good: {stats.good} · Fixes: {stats.fix} · Phone: {stats.phone}. Updates every ~5 seconds.</div>}
+          {log.length > 0 && (
+            <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 4 }}>
+              {log.map((l) => <div key={l.t} style={{ fontSize: 12, color: l.state === "phone" ? "#e5484d" : theme.text }}>• {l.text}</div>)}
+            </div>
+          )}
+          {summary && !running && (
+            <div style={{ marginTop: 10, background: theme.surface2, borderRadius: 10, padding: 10, fontSize: 13 }}>
+              <div style={{ fontWeight: 700, marginBottom: 4 }}>Session summary</div>
+              <div style={{ color: theme.muted }}>{stats.checks} checks · {stats.good} good · {stats.fix} fixes · phone {stats.phone} time{stats.phone === 1 ? "" : "s"}.</div>
+              {summary.issues.length > 0 ? <div style={{ marginTop: 4 }}>Work on: {summary.issues.join(", ")}.</div> : stats.checks > 0 ? <div style={{ marginTop: 4 }}>No repeated form problems. Nice work.</div> : null}
+            </div>
+          )}
+        </>
+      )}
+    </Card>
+  );
+}
+
+/* ======================= Daily habits with times (AI) ======================= */
+export function HabitPlanner({ theme, ctx, habits, addHabits }) {
+  const [open, setOpen] = useState(false);
+  const [wake, setWake] = useState("06:30");
+  const [sleep, setSleep] = useState("22:30");
+  const [goals, setGoals] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [list, setList] = useState([]);
+  const inputStyle = inputStyleBase(theme);
+  const validTime = (t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(t));
+
+  const generate = async () => {
+    setBusy(true); setError(""); setList([]);
+    const res = await callAI("habits", { wakeTime: wake, sleepTime: sleep, goals: goals.slice(0, 300), existing: habits.map((h) => h.name).slice(0, 20), age: ctx && ctx.age });
+    setBusy(false);
+    if (!res.ok) { setError(res.error); return; }
+    const items = (Array.isArray(res.data && res.data.habits) ? res.data.habits : []).slice(0, 8)
+      .map((h, i) => ({ key: i, name: String(h.name || "").slice(0, 40), time: validTime(h.time) ? h.time : "" })).filter((h) => h.name);
+    if (!items.length) setError("AI didn't return any habits. Try again.");
+    setList(items);
+  };
+  return (
+    <Card theme={theme}>
+      <SectionTitle theme={theme} icon={Sparkles}>AI habit schedule</SectionTitle>
+      {!open ? (
+        <PrimaryBtn theme={theme} onClick={() => setOpen(true)} style={{ width: "100%" }}>Build my daily habits with times</PrimaryBtn>
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <div style={{ display: "flex", gap: 8 }}>
+            <div style={{ flex: 1 }}><Label theme={theme}>Wake up</Label><input type="time" style={inputStyle} value={wake} onChange={(e) => setWake(e.target.value)} /></div>
+            <div style={{ flex: 1 }}><Label theme={theme}>Sleep</Label><input type="time" style={inputStyle} value={sleep} onChange={(e) => setSleep(e.target.value)} /></div>
+          </div>
+          <input style={inputStyle} placeholder="What do you want? e.g. fitter, better focus, exam prep" value={goals} onChange={(e) => setGoals(e.target.value)} />
+          <PrimaryBtn theme={theme} onClick={generate} disabled={busy}>{busy ? "Building…" : "Generate"}</PrimaryBtn>
+          <ErrorText>{error}</ErrorText>
+          {list.map((h) => (
+            <div key={h.key} style={{ display: "flex", gap: 6, alignItems: "center", background: theme.surface2, borderRadius: 10, padding: 8 }}>
+              <input style={{ ...inputStyle, flex: 1 }} value={h.name} onChange={(e) => setList(list.map((x) => x.key === h.key ? { ...x, name: e.target.value } : x))} />
+              <input type="time" style={{ ...inputStyle, width: 100 }} value={h.time} onChange={(e) => setList(list.map((x) => x.key === h.key ? { ...x, time: e.target.value } : x))} />
+              <IconBtn theme={theme} danger onClick={() => setList(list.filter((x) => x.key !== h.key))}><X size={12} /></IconBtn>
+            </div>
+          ))}
+          {list.length > 0 && <PrimaryBtn theme={theme} onClick={() => { addHabits(list.map((h) => ({ name: h.name.trim(), remindAt: validTime(h.time) ? h.time : null })).filter((h) => h.name)); setList([]); setOpen(false); }}>Add {list.length} habits (with reminders)</PrimaryBtn>}
+          <div style={{ fontSize: 10, color: theme.muted }}>Each habit gets a "remind me" time. Turn on notifications in Settings to get them.</div>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+/* ======================= AI inside the Train tab ======================= */
+export function WorkoutAI({ theme, ctx, plan, savePlan, addTasks, exerciseName }) {
+  return (
+    <>
+      <PlanBuilder theme={theme} ctx={ctx} savePlan={savePlan} />
+      <TimetableBuilder theme={theme} ctx={ctx} plan={plan} addTasks={addTasks} />
+      <WorkoutCoach theme={theme} defaultExercise={exerciseName} />
+    </>
+  );
+}
+
 export function AiTab({ theme, ctx, plan, savePlan, addTasks }) {
   const [subject, setSubject] = useState("");
   const inputStyle = inputStyleBase(theme);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingTop: 4 }}>
+      <HealthSync theme={theme} />
+
       <Card theme={theme}>
         <SectionTitle theme={theme} icon={Sparkles}>AI coach</SectionTitle>
         <ChatThread theme={theme} task="chat" context={ctx.snapshot}

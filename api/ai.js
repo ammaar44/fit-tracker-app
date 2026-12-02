@@ -5,17 +5,22 @@
  * token, builds the prompt, calls Gemini with a key that only exists on the server
  * (Vercel env var GEMINI_API_KEY), and returns the answer.
  *
- * Tasks: chat | food | exercise | plan | timetable | doubt | focus
+ * Tasks: chat | food | exercise | plan | timetable | doubt | focus | health | habits | form
  */
 
-const MODEL_SMART = process.env.GEMINI_MODEL_SMART || "gemini-2.5-flash"; // food, plans, timetable, tutoring, coach
-const MODEL_FAST = process.env.GEMINI_MODEL_FAST || "gemini-2.5-flash-lite"; // focus snapshots
+// Model lists are tried in order; if Google says a name isn't available (404) the next one is used.
+// You can force a model first with the optional Vercel env vars GEMINI_MODEL_SMART / GEMINI_MODEL_FAST.
+const SMART_DEFAULTS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]; // food, plans, timetable, tutoring, coach
+const FAST_DEFAULTS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash"]; // focus snapshots
+const modelList = (envName, defaults) => [process.env[envName], ...defaults].filter((m, i, a) => m && a.indexOf(m) === i);
+const smartModels = () => modelList("GEMINI_MODEL_SMART", SMART_DEFAULTS);
+const fastModels = () => modelList("GEMINI_MODEL_FAST", FAST_DEFAULTS);
 
 const MAX_IMAGE_B64 = 1_500_000;
 const MAX_TEXT = 4000;
 // Best-effort per-user throttle (resets when the serverless instance restarts). Gemini's own free-tier
 // limits are the real cap, and the free tier can't generate a bill.
-const THROTTLE = { focus: { perMin: 6 }, other: { perMin: 12 } };
+const THROTTLE = { focus: { perMin: 6 }, form: { perMin: 14 }, other: { perMin: 12 } };
 
 class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -36,10 +41,31 @@ You are the user's personal coach. You are given today's data from their tracker
 
   food: () =>
     `${COMMON}
-Identify the food in the photo and estimate nutrition for the portion actually visible.
+Identify the food in the photo (or, if only a text "query" is given, the dish or drink named in it, any cuisine in the world) and estimate nutrition for one normal serving (or the portion visible in a photo).
 ${JSON_ONLY}
 Schema: {"is_food": boolean, "items": [{"name": string, "portion": string, "calories": integer, "protein_g": integer, "carbs_g": integer, "fat_g": integer}], "confidence": number between 0 and 1, "question": string or null, "options": array of 2-4 short strings or null}
 Rules: list each distinct dish separately (e.g. idli, sambar, chutney). If confidence is below 0.65 or similar dishes are possible (e.g. sambar vs rasam, dosa vs uttapam), set "question" to one short question and give "options". If "hint" is provided, trust it over your own guess. If there is no food, set is_food=false and items=[].`,
+
+  health: () =>
+    `${COMMON}
+You read a screenshot or photo of a smartwatch / fitness band / health app screen and extract today's numbers.
+${JSON_ONLY}
+Schema: {"is_health_screen": boolean, "steps": integer or null, "heart_rate": integer or null, "sleep_hours": number or null, "calories_burned": integer or null, "distance_km": number or null, "active_minutes": integer or null}
+Rules: only fill values clearly visible; use null for anything not shown. Heart rate is beats per minute. Convert sleep to decimal hours. If it is not a health screen, set is_health_screen=false and all values null.`,
+
+  habits: () =>
+    `${COMMON}
+Build a daily habit schedule with a clock time for each habit.
+${JSON_ONLY}
+Schema: {"summary": string (max 20 words), "habits": [{"name": string (max 40 chars), "time": "HH:MM"}]}
+Rules: 5 to 8 habits, 24-hour times, sorted by time, between the person's wake time and bedtime. Each habit is small and specific (e.g. "Drink a glass of water", "10 min stretching", "Review today's notes"). Fit the person's goals, do not repeat habits already in "existing", and keep a calm wind-down habit before bed. For under-18s keep everything age-appropriate and include enough sleep.`,
+
+  form: () =>
+    `${COMMON}
+You are a live workout form coach watching one still frame from the person's camera during exercise. Judge posture and technique only from what is visible.
+${JSON_ONLY}
+Schema: {"state": "good"|"fix"|"rest"|"away"|"phone"|"unclear", "exercise": string (what they seem to be doing, or ""), "feedback": string (max 18 words, spoken aloud, imperative, friendly), "issue": string or null (short name of the form problem, e.g. "knees caving in", "back rounded"), "safety": boolean}
+Rules: "good" = form looks fine, praise briefly. "fix" = a clear technique problem; give ONE specific correction. "rest" = standing or resting between sets. "away" = nobody visible. "phone" = looking at or holding a phone. "unclear" = body not fully visible or too dark; tell them how to move the camera (e.g. "Step back so I can see your whole body"). Set safety=true only for a risk of injury. Never diagnose medical conditions. If "exercise" is given in the input, assume that is the exercise. Do not invent problems when form looks fine.`,
 
   exercise: () =>
     `${COMMON}
@@ -94,7 +120,7 @@ function checkImage(b64) {
 
 const imagePart = (b64) => ({ inline_data: { mime_type: "image/jpeg", data: b64 } });
 
-/** Client payload -> { model, maxOut, system, contents, json, bucket } */
+/** Client payload -> { models, maxOut, system, contents, json, bucket } */
 export function buildRequest(data) {
   const task = data && data.task;
   if (typeof task !== "string" || !Object.prototype.hasOwnProperty.call(PROMPTS, task)) throw new HttpError(400, "Unknown task.");
@@ -113,19 +139,39 @@ export function buildRequest(data) {
       const prefix = task === "chat" ? `Tracker data (JSON): ${ctxJson(data.context)}\n\n` : data.subject ? `Subject: ${cap(data.subject, 100)}\n\n` : "";
       last.parts[0].text = prefix + last.parts[0].text;
       if (task === "doubt" && data.image) { checkImage(data.image); last.parts.unshift(imagePart(data.image)); }
-      return { model: MODEL_SMART, maxOut: task === "chat" ? 700 : 1200, system, contents, json: false, bucket: "other" };
+      return { models: fastModels(), think: "minimal", maxOut: task === "chat" ? 1500 : 2000, system, contents, json: false, bucket: "other" };
+    }
+    case "habits": {
+      const input = ctxJson({ wakeTime: data.wakeTime, sleepTime: data.sleepTime, goals: data.goals, existing: data.existing, age: data.age });
+      return { models: fastModels(), think: "low", maxOut: 1500, system, contents: [{ role: "user", parts: [{ text: `Input (JSON): ${input}` }] }], json: true, bucket: "other" };
+    }
+    case "form": {
+      checkImage(data.image);
+      const bits = ["Look at this frame."];
+      if (data.exercise) bits.push(`exercise: ${cap(data.exercise, 60)}`);
+      if (data.lastFeedback) bits.push(`your previous feedback (do not repeat it word for word): ${cap(data.lastFeedback, 120)}`);
+      return { models: fastModels(), think: "minimal", maxOut: 500, system, contents: [{ role: "user", parts: [imagePart(data.image), { text: bits.join("\n") }] }], json: true, bucket: "form" };
+    }
+    case "health": {
+      checkImage(data.image);
+      return { models: fastModels(), think: "minimal", maxOut: 600, system, contents: [{ role: "user", parts: [imagePart(data.image), { text: "Extract the health numbers." }] }], json: true, bucket: "other" };
     }
     case "food":
     case "exercise": {
+      if (task === "food" && !data.image) {
+        const q = cap(data.query, 120).trim();
+        if (!q) throw new HttpError(400, "Type a dish name.");
+        return { models: fastModels(), think: "minimal", maxOut: 1200, system, contents: [{ role: "user", parts: [{ text: `query: ${q}\nEstimate one normal serving.` }] }], json: true, bucket: "other" };
+      }
       checkImage(data.image);
       const hint = cap(data.hint, 200);
       const text = hint ? `hint: ${hint}\nAnalyze the photo.` : "Analyze the photo.";
-      return { model: MODEL_SMART, maxOut: 900, system, contents: [{ role: "user", parts: [imagePart(data.image), { text }] }], json: true, bucket: "other" };
+      return { models: fastModels(), think: "minimal", maxOut: 2000, system, contents: [{ role: "user", parts: [imagePart(data.image), { text }] }], json: true, bucket: "other" };
     }
     case "plan":
     case "timetable": {
       const input = cap(JSON.stringify(data.input || {}), 3000);
-      return { model: MODEL_SMART, maxOut: task === "plan" ? 4000 : 7000, system, contents: [{ role: "user", parts: [{ text: `Input (JSON): ${input}` }] }], json: true, bucket: "other" };
+      return { models: smartModels(), think: "low", maxOut: task === "plan" ? 8000 : 12000, system, contents: [{ role: "user", parts: [{ text: `Input (JSON): ${input}` }] }], json: true, bucket: "other" };
     }
     case "focus": {
       checkImage(data.image);
@@ -133,11 +179,22 @@ export function buildRequest(data) {
       if (data.topic) bits.push(`studying: ${cap(data.topic, 100)}`);
       if (data.note) bits.push(`note: ${cap(data.note, 200)}`);
       bits.push(`phone_ok: ${data.phoneOk ? "true" : "false"}`);
-      return { model: MODEL_FAST, maxOut: 300, system, contents: [{ role: "user", parts: [imagePart(data.image), { text: bits.join("\n") }] }], json: true, bucket: "focus" };
+      return { models: fastModels(), think: "minimal", maxOut: 1000, system, contents: [{ role: "user", parts: [imagePart(data.image), { text: bits.join("\n") }] }], json: true, bucket: "focus" };
     }
     default:
       throw new HttpError(400, "Unknown task.");
   }
+}
+
+export function sanitizeForm(d) {
+  const states = ["good", "fix", "rest", "away", "phone", "unclear"];
+  return {
+    state: states.includes(d && d.state) ? d.state : "unclear",
+    exercise: cap(d && d.exercise, 60),
+    feedback: cap(d && d.feedback, 160),
+    issue: typeof (d && d.issue) === "string" ? d.issue.slice(0, 60) : null,
+    safety: !!(d && d.safety),
+  };
 }
 
 export function sanitizeFocus(d) {
@@ -183,37 +240,70 @@ function throttle(uid, bucket) {
   if (hits.size > 5000) hits.clear();
 }
 
+function googleMessage(body) {
+  try { const m = JSON.parse(body)?.error?.message; if (m) return String(m).replace(/\s+/g, " ").slice(0, 220); } catch (e) { /* not json */ }
+  return String(body || "").replace(/\s+/g, " ").slice(0, 160);
+}
+
 async function runGemini(spec) {
   const apiKey = deps.env().GEMINI_API_KEY;
   if (!apiKey) throw new HttpError(500, "AI isn't set up yet: GEMINI_API_KEY is missing on the server.");
-  const generationConfig = { maxOutputTokens: spec.maxOut };
-  if (spec.json) generationConfig.responseMimeType = "application/json";
-  // Turn off "thinking" on 2.5 models so the whole token budget goes to the answer (faster too).
-  if (/^gemini-2\.5/.test(spec.model)) generationConfig.thinkingConfig = { thinkingBudget: 0 };
 
-  let res;
-  try {
-    res = await deps.fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(spec.model)}:generateContent`, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
-      body: JSON.stringify({ systemInstruction: { parts: [{ text: spec.system }] }, contents: spec.contents, generationConfig }),
-    });
-  } catch (err) {
-    console.error("Gemini request failed:", err);
-    throw new HttpError(502, "Couldn't reach the AI service.");
+  let last = null; // { model, status, msg } of the most recent failure
+  for (const model of spec.models) {
+    const generationConfig = { maxOutputTokens: spec.maxOut };
+    if (spec.json) generationConfig.responseMimeType = "application/json";
+    // Turn off "thinking" on 2.5 models so the whole token budget goes to the answer (faster too).
+    if (/^gemini-2\.5/.test(model)) generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    // Gemini 3 models "think" a lot by default, which is slow. Ask for minimal thinking.
+    let useThink = /^gemini-3/.test(model) && spec.think;
+    if (useThink) generationConfig.thinkingConfig = { thinkingLevel: spec.think };
+
+    let res; let preread = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      res = await deps.fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+        body: JSON.stringify({ systemInstruction: { parts: [{ text: spec.system }] }, contents: spec.contents, generationConfig }),
+      });
+    } catch (err) {
+      console.error("Gemini request failed:", model, err);
+      last = { model, status: 0, msg: "network error" };
+      break;
+    }
+    // If this model rejects the thinking option, retry the same model once without it.
+    if (res.status === 400 && useThink && attempt === 0) {
+      preread = await res.text().catch(() => "");
+      if (/think/i.test(preread)) { delete generationConfig.thinkingConfig; useThink = false; preread = null; continue; }
+    }
+    break;
+    }
+    if (!res) continue;
+    if (res.ok) {
+      const out = await res.json();
+      const parts = (out.candidates && out.candidates[0] && out.candidates[0].content && out.candidates[0].content.parts) || [];
+      const text = parts.filter((p) => !p.thought).map((p) => p.text || "").join("\n").trim();
+      if (text) return text;
+      const why = (out.candidates && out.candidates[0] && out.candidates[0].finishReason) || (out.promptFeedback && out.promptFeedback.blockReason) || "empty answer";
+      console.error("Gemini empty answer", model, why);
+      last = { model, status: 200, msg: `no text (${why})` };
+      continue;
+    }
+    const body = preread != null ? preread : await res.text().catch(() => "");
+    const msg = googleMessage(body);
+    console.error("Gemini error", model, res.status, body.slice(0, 500));
+    last = { model, status: res.status, msg };
+    // A bad key will fail on every model, so stop right away.
+    if (res.status === 401 || res.status === 403 || (res.status === 400 && /API key/i.test(body))) {
+      throw new HttpError(500, "AI key is invalid or not allowed. Check GEMINI_API_KEY on the server.");
+    }
+    // Anything else (model missing, overloaded, per-model limit, bad option): try the next model name.
   }
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    console.error("Gemini error", res.status, body.slice(0, 500));
-    if (res.status === 400 && /API key/i.test(body)) throw new HttpError(500, "AI key is invalid. Check GEMINI_API_KEY on the server.");
-    if (res.status === 401 || res.status === 403) throw new HttpError(500, "AI key is invalid or not allowed. Check GEMINI_API_KEY on the server.");
-    if (res.status === 404) throw new HttpError(500, "AI model name isn't available. Change GEMINI_MODEL_SMART / GEMINI_MODEL_FAST.");
-    if (res.status === 429) throw new HttpError(429, "The free AI limit was reached for now. Try again in a bit (daily limits reset around 12:30 PM IST).");
-    throw new HttpError(502, "AI service error.");
-  }
-  const out = await res.json();
-  const parts = (out.candidates && out.candidates[0] && out.candidates[0].content && out.candidates[0].content.parts) || [];
-  return parts.map((p) => p.text || "").join("\n").trim();
+
+  if (last && last.status === 429) throw new HttpError(429, "The free AI limit was reached for now. Try again in a bit (daily limits reset around 12:30 PM IST).");
+  if (last && last.status === 404) throw new HttpError(500, "No Gemini model is available for this key. Set GEMINI_MODEL_SMART and GEMINI_MODEL_FAST in Vercel to a model listed in Google AI Studio.");
+  throw new HttpError(502, last ? `AI service error (${last.model}, ${last.status || "no reply"}): ${last.msg}` : "AI service error.");
 }
 
 export async function process_(body, authHeader) {
@@ -228,7 +318,7 @@ export async function process_(body, authHeader) {
   }
   const data = extractJSON(text);
   if (!data) throw new HttpError(502, "Couldn't read the AI's answer. Please try again.");
-  return { data: body.task === "focus" ? sanitizeFocus(data) : data };
+  return { data: body.task === "focus" ? sanitizeFocus(data) : body.task === "form" ? sanitizeForm(data) : data };
 }
 
 export default async function handler(req, res) {
@@ -245,3 +335,5 @@ export default async function handler(req, res) {
     res.status(500).json({ error: "Something went wrong. Please try again." });
   }
 }
+
+export const config = { maxDuration: 60 };

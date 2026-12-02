@@ -1,10 +1,11 @@
-Copy these 4 files into your fit-tracker-app folder, replacing the old ones:
+This zip has EVERYTHING from the last two updates (faster AI, food menu, watch & health,
+workout AI, live coach, habit AI). Copy these 4 files into your fit-tracker-app folder, replacing old ones:
   api\ai.js
   src\App.jsx
   src\AiFeatures.jsx
   src\foodDb.js   (new file)
-Then open cmd in that folder and run:
+Then in cmd inside that folder:
   git add -A
-  git commit -m "Faster AI, food menu, watch and health"
+  git commit -m "AI workout coach, habits, food menu"
   git push
-Wait for Vercel to show Ready, then refresh the app.
+Then check: Vercel > Deployments top row says Ready. Open the site in an Incognito window (Ctrl+Shift+N).

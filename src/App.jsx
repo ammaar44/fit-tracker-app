@@ -47,7 +47,7 @@ function dayKeyFor(dateStr) { const d = new Date(dateStr + "T00:00:00"); return 
 function niceDate(dateStr) { const d = new Date(dateStr + "T00:00:00"); return d.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" }); }
 
 import { loadJSON, saveJSON } from "./lib/storage";
-import { AiTab, ScanMeal, ScanExercise, SmartFocus } from "./AiFeatures";
+import { AiTab, ScanMeal, ScanExercise, SmartFocus, FoodBrowser, WorkoutAI, HabitPlanner } from "./AiFeatures";
 
 // South Indian meal presets, grouped by meal time. calories are an average estimate
 // for ONE unit/serving; the picker lets the user scale by quantity (1, 2, 3…).
@@ -286,6 +286,7 @@ export default function App() {
     setHabitLog(next); saveJSON(`habit-log:${date}`, next);
   };
   const addHabit = (name) => { const next = [...habits, { id: `h${Date.now()}`, name }]; setHabits(next); saveJSON("habits", next); };
+  const addHabits = (list) => { const stamp = Date.now(); const next = [...habits, ...list.map((h, i) => ({ id: `h${stamp}${i}`, name: h.name, ...(h.remindAt ? { remindAt: h.remindAt } : {}) }))]; setHabits(next); saveJSON("habits", next); };
   const updateHabit = (id, updates) => { const next = habits.map(h => h.id === id ? { ...h, ...updates } : h); setHabits(next); saveJSON("habits", next); };
   const deleteHabit = (id) => {
     const next = habits.filter(h => h.id !== id); setHabits(next); saveJSON("habits", next);
@@ -416,13 +417,13 @@ export default function App() {
                 mood={mood} saveMood={saveMood}
                 goToTab={setTab} warnings={warnings} />
             )}
-            {tab === "train" && <WorkoutsTab theme={theme} plan={plan} savePlan={savePlan} dayKey={dayKey} />}
+            {tab === "train" && <WorkoutsTab theme={theme} plan={plan} savePlan={savePlan} dayKey={dayKey} aiCtx={aiCtx} addTasks={addTasks} />}
             {tab === "fuel" && (
               <FuelTab theme={theme} meals={meals} addMeal={addMeal} addMeals={addMeals} deleteMeal={deleteMeal} caloriesToday={caloriesToday} calorieGoal={calorieGoal}
                 water={water} waterGoal={waterGoal} addWater={addWater} resetWater={resetWater} />
             )}
             {tab === "stats" && <StatsTab theme={theme} statsRange={statsRange} setStatsRange={setStatsRange} statsData={statsData} streak={streak} calorieGoal={calorieGoal} waterGoal={waterGoal} warnings={warnings} />}
-            {tab === "habits" && <HabitsTab theme={theme} habits={habits} habitLog={habitLog} toggleHabit={toggleHabit} addHabit={addHabit} updateHabit={updateHabit} deleteHabit={deleteHabit} />}
+            {tab === "habits" && <HabitsTab theme={theme} habits={habits} habitLog={habitLog} toggleHabit={toggleHabit} addHabit={addHabit} addHabits={addHabits} updateHabit={updateHabit} deleteHabit={deleteHabit} aiCtx={aiCtx} />}
             {tab === "goals" && <GoalsTab theme={theme} goals={goals} addGoal={addGoal} updateGoal={updateGoal} deleteGoal={deleteGoal} />}
             {tab === "tasks" && <TasksTab theme={theme} tasks={tasks} addTask={addTask} toggleTask={toggleTask} cycleTaskPriority={cycleTaskPriority} updateTask={updateTask} deleteTask={deleteTask} />}
             {tab === "notes" && <NotesTab theme={theme} notes={notes} addNote={addNote} updateNote={updateNote} deleteNote={deleteNote} />}
@@ -573,7 +574,7 @@ function navCardStyle(theme) {
 }
 
 /* ---------- TRAIN ---------- */
-function WorkoutsTab({ theme, plan, savePlan, dayKey }) {
+function WorkoutsTab({ theme, plan, savePlan, dayKey, aiCtx, addTasks }) {
   const [selDay, setSelDay] = useState(dayKey);
   const dayPlan = plan[selDay] || { name: "", exercises: [] };
   const [name, setName] = useState(dayPlan.name);
@@ -602,6 +603,7 @@ function WorkoutsTab({ theme, plan, savePlan, dayKey }) {
         <button onClick={addExercise} style={dashedBtn(theme)}><Plus size={14} /> Add exercise</button>
       </Card>
       <ScanExercise theme={theme} dayName={selDay} onAdd={(ex) => updateDay({ exercises: [...(plan[selDay]?.exercises || []), { id: `e${Date.now()}`, ...ex }] })} />
+      <WorkoutAI theme={theme} ctx={aiCtx} plan={plan} savePlan={savePlan} addTasks={addTasks} />
       <div style={{ fontSize: 12, color: theme.muted, textAlign: "center" }}>Build any split you like — bro split, PPL, upper/lower, whatever fits your week.</div>
     </div>
   );
@@ -610,7 +612,7 @@ function dashedBtn(theme) { return { marginTop: 12, width: "100%", padding: "9px
 
 /* ---------- FUEL (meals + water + AI) ---------- */
 function FuelTab({ theme, meals, addMeal, addMeals, deleteMeal, caloriesToday, calorieGoal, water, waterGoal, addWater, resetWater }) {
-  const [mealMode, setMealMode] = useState(null); // null | "presets" | "manual" | "scan"
+  const [mealMode, setMealMode] = useState(null); // null | "presets" | "manual" | "scan" | "browse"
   const [custom, setCustom] = useState("");
   const glasses = Math.round(waterGoal / 250);
   const filled = Math.round(water / 250);
@@ -650,6 +652,8 @@ function FuelTab({ theme, meals, addMeal, addMeals, deleteMeal, caloriesToday, c
         }>Meals</SectionTitle>
 
         <button onClick={() => setMealMode(mealMode === "scan" ? null : "scan")} style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "8px", marginBottom: 10, borderRadius: 10, border: `1px solid ${mealMode === "scan" ? theme.accent : theme.border}`, background: mealMode === "scan" ? theme.accent : "transparent", color: mealMode === "scan" ? "#fff" : theme.text, fontSize: 12, fontWeight: 600, cursor: "pointer" }}><Camera size={14} /> Scan meal with AI camera</button>
+        <button onClick={() => setMealMode(mealMode === "browse" ? null : "browse")} style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "8px", marginBottom: 10, borderRadius: 10, border: `1px solid ${mealMode === "browse" ? theme.accent : theme.border}`, background: mealMode === "browse" ? theme.accent : "transparent", color: mealMode === "browse" ? "#fff" : theme.text, fontSize: 12, fontWeight: 600, cursor: "pointer" }}>All cuisines menu + AI search</button>
+        {mealMode === "browse" && <FoodBrowser theme={theme} onAdd={(m) => addMeal(m)} />}
         {mealMode === "scan" && <ScanMeal theme={theme} onAdd={(list) => { addMeals(list); setMealMode(null); }} />}
         {mealMode === "presets" && <PresetMealPicker theme={theme} onAdd={(m) => addMeal(m)} />}
         {mealMode === "manual" && <QuickAddMeal theme={theme} onAdd={(m) => { addMeal(m); setMealMode(null); }} alwaysOpen />}
@@ -764,7 +768,7 @@ function ReminderControl({ theme, value, onChange }) {
 }
 
 /* ---------- HABITS ---------- */
-function HabitsTab({ theme, habits, habitLog, toggleHabit, addHabit, updateHabit, deleteHabit }) {
+function HabitsTab({ theme, habits, habitLog, toggleHabit, addHabit, addHabits, updateHabit, deleteHabit, aiCtx }) {
   const [name, setName] = useState("");
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingTop: 4 }}>
@@ -791,6 +795,7 @@ function HabitsTab({ theme, habits, habitLog, toggleHabit, addHabit, updateHabit
         </div>
         <div style={{ fontSize: 11, color: theme.muted, marginTop: 8 }}>Optional: tap "Remind me" on a habit to get a push notification at that time if it isn't done yet.</div>
       </Card>
+      <HabitPlanner theme={theme} ctx={aiCtx} habits={habits} addHabits={addHabits} />
     </div>
   );
 }
