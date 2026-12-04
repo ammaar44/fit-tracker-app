@@ -5,7 +5,7 @@
  * token, builds the prompt, calls Gemini with a key that only exists on the server
  * (Vercel env var GEMINI_API_KEY), and returns the answer.
  *
- * Tasks: chat | food | exercise | plan | timetable | doubt | focus | health | habits | form
+ * Tasks: chat | food | exercise | plan | timetable | doubt | focus | health | habits | form | workoutday | daynote
  */
 
 // Model lists are tried in order; if Google says a name isn't available (404) the next one is used.
@@ -66,6 +66,20 @@ You are a live workout form coach watching one still frame from the person's cam
 ${JSON_ONLY}
 Schema: {"state": "good"|"fix"|"rest"|"away"|"phone"|"unclear", "exercise": string (what they seem to be doing, or ""), "feedback": string (max 18 words, spoken aloud, imperative, friendly), "issue": string or null (short name of the form problem, e.g. "knees caving in", "back rounded"), "safety": boolean}
 Rules: "good" = form looks fine, praise briefly. "fix" = a clear technique problem; give ONE specific correction. "rest" = standing or resting between sets. "away" = nobody visible. "phone" = looking at or holding a phone. "unclear" = body not fully visible or too dark; tell them how to move the camera (e.g. "Step back so I can see your whole body"). Set safety=true only for a risk of injury. Never diagnose medical conditions. If "exercise" is given in the input, assume that is the exercise. Do not invent problems when form looks fine.`,
+
+  workoutday: () =>
+    `${COMMON}
+Create the exercise list for ONE workout day, ready to add to the person's plan.
+${JSON_ONLY}
+Schema: {"exercises": [{"name": string (max 40 chars), "sets": integer 1-8, "reps": integer 1-100}]}
+Rules: 5 to 8 exercises that match the requested focus, equipment, level and time. Start with the biggest compound movement, finish with core or stretching. Use common exercise names. For timed holds (plank etc.) put the seconds in reps and write "(sec)" in the name. Do not repeat exercises already listed in "existing". Keep it safe: for under-18s use bodyweight or light loads and no max-effort lifts.`,
+
+  daynote: () =>
+    `${COMMON}
+Write the person's own short diary note for today from the data in the input.
+${JSON_ONLY}
+Schema: {"title": string (max 50 chars), "content": string}
+Rules: plain text in first person ("I"), 4 to 8 short lines. Mention what was done today (workout, meals and calories, water, habits, goals, focus, mood) using only the numbers given, never invent any. Name one or two wins and give one gentle idea for tomorrow. If something was not done, say it kindly without guilt. No medical advice.`,
 
   exercise: () =>
     `${COMMON}
@@ -140,6 +154,14 @@ export function buildRequest(data) {
       last.parts[0].text = prefix + last.parts[0].text;
       if (task === "doubt" && data.image) { checkImage(data.image); last.parts.unshift(imagePart(data.image)); }
       return { models: fastModels(), think: "minimal", maxOut: task === "chat" ? 1500 : 2000, system, contents, json: false, bucket: "other" };
+    }
+    case "workoutday": {
+      const input = ctxJson({ day: cap(data.day, 12), focus: cap(data.focus, 80), equipment: cap(data.equipment, 40), level: cap(data.level, 20), minutes: Number(data.minutes) || 45, age: data.age, existing: Array.isArray(data.existing) ? data.existing.slice(0, 20).map((x) => cap(x, 40)) : [] });
+      return { models: fastModels(), think: "low", maxOut: 1500, system, contents: [{ role: "user", parts: [{ text: `Input (JSON): ${input}` }] }], json: true, bucket: "other" };
+    }
+    case "daynote": {
+      const input = ctxJson(data.snapshot || {});
+      return { models: fastModels(), think: "low", maxOut: 900, system, contents: [{ role: "user", parts: [{ text: `Today's data (JSON): ${input}` }] }], json: true, bucket: "other" };
     }
     case "habits": {
       const input = ctxJson({ wakeTime: data.wakeTime, sleepTime: data.sleepTime, goals: data.goals, existing: data.existing, age: data.age });
@@ -247,7 +269,7 @@ function googleMessage(body) {
 
 async function runGemini(spec) {
   const apiKey = deps.env().GEMINI_API_KEY;
-  if (!apiKey) throw new HttpError(500, "AI isn't set up yet: GEMINI_API_KEY is missing on the server.");
+  if (!apiKey) throw new HttpError(500, "AI isn't set up yet. The server key is missing.");
 
   let last = null; // { model, status, msg } of the most recent failure
   for (const model of spec.models) {
@@ -296,13 +318,13 @@ async function runGemini(spec) {
     last = { model, status: res.status, msg };
     // A bad key will fail on every model, so stop right away.
     if (res.status === 401 || res.status === 403 || (res.status === 400 && /API key/i.test(body))) {
-      throw new HttpError(500, "AI key is invalid or not allowed. Check GEMINI_API_KEY on the server.");
+      throw new HttpError(500, "The AI key is invalid or not allowed. Check the server key.");
     }
     // Anything else (model missing, overloaded, per-model limit, bad option): try the next model name.
   }
 
   if (last && last.status === 429) throw new HttpError(429, "The free AI limit was reached for now. Try again in a bit (daily limits reset around 12:30 PM IST).");
-  if (last && last.status === 404) throw new HttpError(500, "No Gemini model is available for this key. Set GEMINI_MODEL_SMART and GEMINI_MODEL_FAST in Vercel to a model listed in Google AI Studio.");
+  if (last && last.status === 404) throw new HttpError(500, "No AI model is available right now. Try again later.");
   throw new HttpError(502, last ? `AI service error (${last.model}, ${last.status || "no reply"}): ${last.msg}` : "AI service error.");
 }
 

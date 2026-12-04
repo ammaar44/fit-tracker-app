@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from "react"
 import {
   Dumbbell, Droplets, Utensils, BarChart2, Settings, Plus, Trash2, Check, X, Flame, Award,
   TrendingUp, Target, Repeat, StickyNote, Timer, Smile, MoreHorizontal, Play, Pause,
-  RotateCcw, ChevronRight, CheckSquare, Square, Minus, Bell, Sparkles, Camera,
+  RotateCcw, ChevronRight, CheckSquare, Square, Minus, Bell, Sparkles, Camera, Watch,
 } from "lucide-react";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from "recharts";
 
@@ -35,7 +35,7 @@ const DEFAULT_HABITS = [{ id: "h1", name: "Read 10 pages" }, { id: "h2", name: "
 // All tabs except "Today" (always shown, it's the home screen) can be individually
 // hidden from Settings > App layout.
 const ALL_NAV_ITEMS = [
-  { key: "today", icon: Award, label: "Today" }, { key: "ai", icon: Sparkles, label: "AI" }, { key: "train", icon: Dumbbell, label: "Train" },
+  { key: "today", icon: Award, label: "Today" }, { key: "ai", icon: Sparkles, label: "AI" }, { key: "health", icon: Watch, label: "Health" }, { key: "train", icon: Dumbbell, label: "Train" },
   { key: "fuel", icon: Utensils, label: "Fuel" }, { key: "habits", icon: Repeat, label: "Habits" },
   { key: "goals", icon: Target, label: "Goals" }, { key: "tasks", icon: CheckSquare, label: "Tasks" },
   { key: "notes", icon: StickyNote, label: "Notes" }, { key: "focus", icon: Timer, label: "Focus" },
@@ -48,7 +48,8 @@ function niceDate(dateStr) { const d = new Date(dateStr + "T00:00:00"); return d
 
 import { loadJSON, saveJSON } from "./lib/storage";
 import NotifySettings from "./NotifySettings";
-import { AiTab, ScanMeal, ScanExercise, SmartFocus, FoodBrowser, WorkoutAI, HabitPlanner } from "./AiFeatures";
+import { AiTab, ScanMeal, ScanExercise, SmartFocus, FoodBrowser, WorkoutAI, HealthTab, TimetableCard, HabitPlanner, TICK_KINDS } from "./AiFeatures";
+import { callAI } from "./lib/ai";
 
 // South Indian meal presets, grouped by meal time. calories are an average estimate
 // for ONE unit/serving; the picker lets the user scale by quantity (1, 2, 3…).
@@ -184,6 +185,13 @@ export default function App() {
   const [goals, setGoals] = useState([]);
   const [tasks, setTasks] = useState([]);
   const [notes, setNotes] = useState([]);
+  const [routineScore, setRoutineScore] = useState({});
+  const [timetable, setTimetable] = useState(null);
+  const [noteBusy, setNoteBusy] = useState(false);
+  const notesRef = useRef([]); const aiCtxRef = useRef(null); const noteRunRef = useRef(false);
+  notesRef.current = notes;
+  useEffect(() => { (async () => { setRoutineScore((await loadJSON("routine-score", {})) || {}); setTimetable(await loadJSON("timetable", null)); })(); }, []);
+  const bumpRoutine = (d, delta) => setRoutineScore(prev => { const n = { ...prev, [d]: Math.max(0, (prev[d] || 0) + delta) }; saveJSON("routine-score", n); return n; });
   const [mood, setMood] = useState(null);
   const [focusLog, setFocusLog] = useState({ sessions: 0, minutes: 0 });
 
@@ -284,7 +292,7 @@ export default function App() {
   const toggleHabit = (id) => {
     const has = habitLog.completed.includes(id);
     const next = { completed: has ? habitLog.completed.filter(x => x !== id) : [...habitLog.completed, id] };
-    setHabitLog(next); saveJSON(`habit-log:${date}`, next);
+    setHabitLog(next); saveJSON(`habit-log:${date}`, next); bumpRoutine(date, has ? -1 : 1);
   };
   const addHabit = (name) => { const next = [...habits, { id: `h${Date.now()}`, name }]; setHabits(next); saveJSON("habits", next); };
   const addHabits = (list) => { const stamp = Date.now(); const next = [...habits, ...list.map((h, i) => ({ id: `h${stamp}${i}`, name: h.name, ...(h.remindAt ? { remindAt: h.remindAt } : {}) }))]; setHabits(next); saveJSON("habits", next); };
@@ -294,7 +302,7 @@ export default function App() {
     const nl = { completed: habitLog.completed.filter(x => x !== id) }; setHabitLog(nl); saveJSON(`habit-log:${date}`, nl);
   };
 
-  const addGoal = (goal) => { const next = [...goals, { id: `g${Date.now()}`, current: 0, ...goal }]; setGoals(next); saveJSON("goals", next); };
+  const addGoal = (goal) => { const next = [...goals, { id: `g${Date.now()}`, current: 0, startDate: todayStr(), ...goal }]; setGoals(next); saveJSON("goals", next); };
   const updateGoal = (id, updates) => { const next = goals.map(g => g.id === id ? { ...g, ...updates } : g); setGoals(next); saveJSON("goals", next); };
   const deleteGoal = (id) => { const next = goals.filter(g => g.id !== id); setGoals(next); saveJSON("goals", next); };
 
@@ -306,7 +314,7 @@ export default function App() {
   const deleteTask = (id) => { const next = tasks.filter(t => t.id !== id); setTasks(next); saveJSON("tasks", next); };
 
   const addNote = (title, content) => { const next = [{ id: `n${Date.now()}`, title, content, updatedAt: Date.now() }, ...notes]; setNotes(next); saveJSON("notes", next); };
-  const updateNote = (id, updates) => { const next = notes.map(n => n.id === id ? { ...n, ...updates, updatedAt: Date.now() } : n); setNotes(next); saveJSON("notes", next); };
+  const updateNote = (id, updates) => { const next = notes.map(n => n.id === id ? { ...n, ...updates, ...(n.auto ? { edited: true } : {}), updatedAt: Date.now() } : n); setNotes(next); saveJSON("notes", next); };
   const deleteNote = (id) => { const next = notes.filter(n => n.id !== id); setNotes(next); saveJSON("notes", next); };
 
   const saveMood = (emoji, note) => { const next = { emoji, note }; setMood(next); saveJSON(`mood:${date}`, next); };
@@ -348,6 +356,33 @@ export default function App() {
     return s;
   }, [statsData]);
 
+  // Auto diary note: if you wrote no note today, AI writes one from today's data (you can edit it).
+  useEffect(() => {
+    if (!loaded || noteRunRef.current) return;
+    if (!(tab === "notes" || new Date().getHours() >= 20)) return;
+    const snap = aiCtxRef.current && aiCtxRef.current.snapshot; if (!snap) return;
+    const dayOf = (n) => n.day || new Date(Number(String(n.id).replace(/^n/, "")) || 0).toISOString().slice(0, 10);
+    const todays = notesRef.current.filter(n => dayOf(n) === date);
+    if (todays.some(n => !n.auto)) return;
+    const auto = todays.find(n => n.auto);
+    if (auto && (auto.edited || Date.now() - (auto.updatedAt || 0) < 30 * 60000)) return;
+    const hasData = snap.meals.length || (snap.water && snap.water.ml) || (snap.todaysWorkout && snap.todaysWorkout.done) || (snap.habits && snap.habits.done) || snap.mood;
+    if (!hasData) return;
+    noteRunRef.current = true; setNoteBusy(true);
+    (async () => {
+      const res = await callAI("daynote", { snapshot: snap });
+      const d = res.ok ? res.data : null;
+      if (d && d.content) {
+        const base = notesRef.current; let next;
+        const cur = base.find(n => n.auto && dayOf(n) === date && !n.edited);
+        if (cur) next = base.map(n => n.id === cur.id ? { ...n, title: String(d.title || "Today").slice(0, 60), content: String(d.content).slice(0, 2000), updatedAt: Date.now() } : n);
+        else next = [{ id: `n${Date.now()}`, title: String(d.title || "Today").slice(0, 60), content: String(d.content).slice(0, 2000), auto: true, day: date, updatedAt: Date.now() }, ...base];
+        setNotes(next); saveJSON("notes", next);
+      }
+      setNoteBusy(false); noteRunRef.current = false;
+    })();
+  }, [tab, loaded]); // eslint-disable-line
+
   if (!loaded) {
     return <div style={{ minHeight: 500, display: "flex", alignItems: "center", justifyContent: "center", background: theme.bg, color: theme.text, fontFamily: "Inter, sans-serif" }}>Loading your tracker…</div>;
   }
@@ -366,6 +401,24 @@ export default function App() {
     },
   };
 
+  // Goal with a target date: the bar fills by itself from ticked habits + timetable items.
+  const goalAuto = (g) => {
+    if (!g.targetDate) return null;
+    const dayMs = 86400000;
+    const start = new Date((g.startDate || todayStr()) + "T00:00:00").getTime();
+    const end = new Date(g.targetDate + "T00:00:00").getTime();
+    const now = new Date(todayStr() + "T00:00:00").getTime();
+    const totalDays = Math.max(1, Math.round((end - start) / dayMs) + 1);
+    const daysLeft = Math.max(0, Math.round((end - now) / dayMs));
+    const tt = timetable && timetable.week ? Object.values(timetable.week).reduce((n, bl) => n + bl.filter(b => TICK_KINDS.includes(b.kind)).length, 0) / 7 : 0;
+    const perDay = habits.length + tt;
+    const planned = perDay * totalDays;
+    let earned = 0;
+    Object.entries(routineScore).forEach(([d, c]) => { if (d >= (g.startDate || todayStr()) && d <= g.targetDate) earned += c; });
+    const pct = planned > 0 ? Math.min(1, earned / planned) : 0;
+    return { pct, daysLeft, over: now > end };
+  };
+  aiCtxRef.current = aiCtx;
   const NAV_ITEMS = ALL_NAV_ITEMS.filter(item => item.key === "today" || !hiddenTabs.includes(item.key));
 
   return (
@@ -416,21 +469,22 @@ export default function App() {
                 habits={habits} habitLog={habitLog} toggleHabit={toggleHabit}
                 tasks={tasks} toggleTask={toggleTask}
                 mood={mood} saveMood={saveMood}
-                goToTab={setTab} warnings={warnings} />
+                goToTab={setTab} warnings={warnings} goals={goals} goalAuto={goalAuto} />
             )}
-            {tab === "train" && <WorkoutsTab theme={theme} plan={plan} savePlan={savePlan} dayKey={dayKey} aiCtx={aiCtx} addTasks={addTasks} />}
+            {tab === "train" && <WorkoutsTab theme={theme} plan={plan} savePlan={savePlan} dayKey={dayKey} aiCtx={aiCtx} />}
             {tab === "fuel" && (
               <FuelTab theme={theme} meals={meals} addMeal={addMeal} addMeals={addMeals} deleteMeal={deleteMeal} caloriesToday={caloriesToday} calorieGoal={calorieGoal}
                 water={water} waterGoal={waterGoal} addWater={addWater} resetWater={resetWater} />
             )}
             {tab === "stats" && <StatsTab theme={theme} statsRange={statsRange} setStatsRange={setStatsRange} statsData={statsData} streak={streak} calorieGoal={calorieGoal} waterGoal={waterGoal} warnings={warnings} />}
-            {tab === "habits" && <HabitsTab theme={theme} habits={habits} habitLog={habitLog} toggleHabit={toggleHabit} addHabit={addHabit} addHabits={addHabits} updateHabit={updateHabit} deleteHabit={deleteHabit} aiCtx={aiCtx} />}
-            {tab === "goals" && <GoalsTab theme={theme} goals={goals} addGoal={addGoal} updateGoal={updateGoal} deleteGoal={deleteGoal} />}
+            {tab === "habits" && <HabitsTab theme={theme} habits={habits} habitLog={habitLog} toggleHabit={toggleHabit} addHabit={addHabit} addHabits={addHabits} updateHabit={updateHabit} deleteHabit={deleteHabit} aiCtx={aiCtx} plan={plan} bumpRoutine={bumpRoutine} setTimetable={setTimetable} />}
+            {tab === "goals" && <GoalsTab theme={theme} goals={goals} addGoal={addGoal} updateGoal={updateGoal} deleteGoal={deleteGoal} goalAuto={goalAuto} />}
             {tab === "tasks" && <TasksTab theme={theme} tasks={tasks} addTask={addTask} toggleTask={toggleTask} cycleTaskPriority={cycleTaskPriority} updateTask={updateTask} deleteTask={deleteTask} />}
-            {tab === "notes" && <NotesTab theme={theme} notes={notes} addNote={addNote} updateNote={updateNote} deleteNote={deleteNote} />}
+            {tab === "notes" && <NotesTab theme={theme} notes={notes} addNote={addNote} updateNote={updateNote} deleteNote={deleteNote} noteBusy={noteBusy} />}
             {tab === "focus" && <FocusTab theme={theme} focusLog={focusLog} logFocusSession={logFocusSession} logDistractions={logDistractions} />}
             {tab === "mood" && <MoodTab theme={theme} mood={mood} saveMood={saveMood} />}
-            {tab === "ai" && <AiTab theme={theme} ctx={aiCtx} plan={plan} savePlan={savePlan} addTasks={addTasks} />}
+            {tab === "ai" && <AiTab theme={theme} ctx={aiCtx} />}
+            {tab === "health" && <HealthTab theme={theme} />}
           </div>
         </div>
       </div>
@@ -462,7 +516,6 @@ function ProfileModal({ theme, profile, onSave, onSkip }) {
     <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.55)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 30, padding: 16 }}>
       <div style={{ background: theme.surface, borderRadius: theme.radius, padding: 22, border: `1px solid ${theme.border}`, maxWidth: 360, width: "100%" }}>
         <div style={{ fontWeight: 700, fontSize: 17, marginBottom: 4 }}>Set up your profile</div>
-        <div style={{ fontSize: 12, color: theme.muted, marginBottom: 16 }}>This helps personalize your tracker. You can edit or skip this anytime from Settings.</div>
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <div>
             <div style={{ fontSize: 11, fontWeight: 700, color: theme.muted, marginBottom: 4 }}>Name</div>
@@ -493,7 +546,7 @@ function ProfileModal({ theme, profile, onSave, onSkip }) {
 }
 
 /* ---------- TODAY ---------- */
-function TodayTab({ theme, todaysPlan, workoutLog, toggleExercise, workoutPct, waterPct, mealPct, habitPct, habits, habitLog, toggleHabit, tasks, toggleTask, mood, saveMood, goToTab, warnings }) {
+function TodayTab({ theme, todaysPlan, workoutLog, toggleExercise, workoutPct, waterPct, mealPct, habitPct, habits, habitLog, toggleHabit, tasks, toggleTask, mood, saveMood, goToTab, warnings, goals, goalAuto }) {
   const openTasks = tasks.filter(t => !t.done).slice(0, 4);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingTop: 4 }}>
@@ -503,6 +556,25 @@ function TodayTab({ theme, todaysPlan, workoutLog, toggleExercise, workoutPct, w
       </div>
 
       <WarningsBanner theme={theme} warnings={warnings} />
+
+      {goals.length > 0 && (
+        <div style={{ display: "grid", gridTemplateColumns: goals.length > 1 ? "1fr 1fr" : "1fr", gap: 10 }}>
+          {goals.slice(0, 4).map(g => {
+            const au = goalAuto(g);
+            const pct = au ? au.pct : (g.target ? Math.min(1, g.current / g.target) : 0);
+            return (
+              <div key={g.id} onClick={() => goToTab("goals")} style={{ background: theme.surface, border: `1px solid ${theme.border}`, borderRadius: theme.radius, padding: "12px 12px 10px", cursor: "pointer" }}>
+                <div style={{ fontSize: 15, fontWeight: 700, lineHeight: 1.25, wordBreak: "break-word" }}>{g.title}</div>
+                <div style={{ fontSize: 12, color: theme.muted, margin: "4px 0 8px" }}>
+                  {au ? (au.over ? "Date passed" : au.daysLeft === 0 ? "Today!" : `${au.daysLeft} day${au.daysLeft === 1 ? "" : "s"} left`) : `${g.current}/${g.target} ${g.unit || ""}`}
+                </div>
+                <ProgressBar pct={pct} color={theme.accent} theme={theme} />
+                <div style={{ fontSize: 11, color: theme.muted, marginTop: 4, textAlign: "right" }}>{Math.round(pct * 100)}%</div>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       <Card theme={theme}>
         <SectionTitle theme={theme} icon={Smile}>Mood check-in</SectionTitle>
@@ -575,7 +647,7 @@ function navCardStyle(theme) {
 }
 
 /* ---------- TRAIN ---------- */
-function WorkoutsTab({ theme, plan, savePlan, dayKey, aiCtx, addTasks }) {
+function WorkoutsTab({ theme, plan, savePlan, dayKey, aiCtx }) {
   const [selDay, setSelDay] = useState(dayKey);
   const dayPlan = plan[selDay] || { name: "", exercises: [] };
   const [name, setName] = useState(dayPlan.name);
@@ -604,8 +676,7 @@ function WorkoutsTab({ theme, plan, savePlan, dayKey, aiCtx, addTasks }) {
         <button onClick={addExercise} style={dashedBtn(theme)}><Plus size={14} /> Add exercise</button>
       </Card>
       <ScanExercise theme={theme} dayName={selDay} onAdd={(ex) => updateDay({ exercises: [...(plan[selDay]?.exercises || []), { id: `e${Date.now()}`, ...ex }] })} />
-      <WorkoutAI theme={theme} ctx={aiCtx} plan={plan} savePlan={savePlan} addTasks={addTasks} />
-      <div style={{ fontSize: 12, color: theme.muted, textAlign: "center" }}>Build any split you like — bro split, PPL, upper/lower, whatever fits your week.</div>
+      <WorkoutAI theme={theme} ctx={aiCtx} plan={plan} savePlan={savePlan} />
     </div>
   );
 }
@@ -769,7 +840,7 @@ function ReminderControl({ theme, value, onChange }) {
 }
 
 /* ---------- HABITS ---------- */
-function HabitsTab({ theme, habits, habitLog, toggleHabit, addHabit, addHabits, updateHabit, deleteHabit, aiCtx }) {
+function HabitsTab({ theme, habits, habitLog, toggleHabit, addHabit, addHabits, updateHabit, deleteHabit, aiCtx, plan, bumpRoutine, setTimetable }) {
   const [name, setName] = useState("");
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingTop: 4 }}>
@@ -794,49 +865,56 @@ function HabitsTab({ theme, habits, habitLog, toggleHabit, addHabit, addHabits, 
           <input style={inputStyleBase(theme)} placeholder="New habit e.g. Drink water first thing" value={name} onChange={e => setName(e.target.value)} />
           <button disabled={!name} onClick={() => { addHabit(name); setName(""); }} style={{ padding: "9px 14px", borderRadius: 8, border: "none", background: theme.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: name ? "pointer" : "not-allowed", opacity: name ? 1 : 0.5 }}>Add</button>
         </div>
-        <div style={{ fontSize: 11, color: theme.muted, marginTop: 8 }}>Optional: tap "Remind me" on a habit to get a push notification at that time if it isn't done yet.</div>
       </Card>
       <HabitPlanner theme={theme} ctx={aiCtx} habits={habits} addHabits={addHabits} />
+      <TimetableCard theme={theme} ctx={aiCtx} plan={plan} onTick={bumpRoutine} onSaved={setTimetable} />
     </div>
   );
 }
 
 /* ---------- GOALS ---------- */
-function GoalsTab({ theme, goals, addGoal, updateGoal, deleteGoal }) {
-  const [title, setTitle] = useState(""); const [target, setTarget] = useState(""); const [unit, setUnit] = useState("");
+function GoalsTab({ theme, goals, addGoal, updateGoal, deleteGoal, goalAuto }) {
+  const [title, setTitle] = useState(""); const [target, setTarget] = useState(""); const [unit, setUnit] = useState(""); const [targetDate, setTargetDate] = useState("");
   const inputStyle = inputStyleBase(theme);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingTop: 4 }}>
       {goals.map(g => {
-        const pct = g.target ? Math.min(1, g.current / g.target) : 0;
-        const done = g.current >= g.target && g.target > 0;
+        const au = goalAuto(g);
+        const pct = au ? au.pct : (g.target ? Math.min(1, g.current / g.target) : 0);
+        const done = au ? au.pct >= 1 : (g.current >= g.target && g.target > 0);
         return (
           <Card key={g.id} theme={theme}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
               <div>
                 <div style={{ fontWeight: 700, fontSize: 14, display: "flex", alignItems: "center", gap: 6 }}>{done && <Check size={14} color={theme.accent} />} {g.title}</div>
-                <div style={{ fontSize: 12, color: theme.muted, marginTop: 2 }}>{g.current} / {g.target} {g.unit}</div>
+                <div style={{ fontSize: 12, color: theme.muted, marginTop: 2 }}>{au ? `${au.over ? "Date passed" : `${au.daysLeft} day${au.daysLeft === 1 ? "" : "s"} left`} · ${Math.round(au.pct * 100)}%` : `${g.current} / ${g.target} ${g.unit}`}</div>
               </div>
               <IconBtn theme={theme} danger onClick={() => deleteGoal(g.id)}><Trash2 size={12} /></IconBtn>
             </div>
             <div style={{ marginTop: 10 }}><ProgressBar pct={pct} color={done ? theme.accent : (theme.accent4 || theme.accent)} theme={theme} /></div>
-            <div style={{ display: "flex", gap: 8, marginTop: 10, alignItems: "center" }}>
+            {!au && <div style={{ display: "flex", gap: 8, marginTop: 10, alignItems: "center" }}>
               <button onClick={() => updateGoal(g.id, { current: Math.max(0, g.current - 1) })} style={stepBtn(theme)}>-1</button>
               <input type="number" style={{ ...inputStyle, textAlign: "center" }} value={g.current} onChange={e => updateGoal(g.id, { current: Number(e.target.value) })} />
               <button onClick={() => updateGoal(g.id, { current: g.current + 1 })} style={stepBtn(theme)}>+1</button>
-            </div>
+            </div>}
           </Card>
         );
       })}
       <Card theme={theme}>
         <SectionTitle theme={theme} icon={Target}>New goal</SectionTitle>
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          <input style={inputStyle} placeholder="Goal e.g. Run a 10k" value={title} onChange={e => setTitle(e.target.value)} />
-          <div style={{ display: "flex", gap: 8 }}>
-            <input style={inputStyle} type="number" placeholder="Target" value={target} onChange={e => setTarget(e.target.value)} />
-            <input style={inputStyle} placeholder="Unit e.g. km" value={unit} onChange={e => setUnit(e.target.value)} />
+          <input style={inputStyle} placeholder="Goal e.g. 500/500 Board Exam" value={title} onChange={e => setTitle(e.target.value)} />
+          <div>
+            <div style={{ fontSize: 11, color: theme.muted, marginBottom: 4 }}>Target date (bar fills by itself from your habits and timetable)</div>
+            <input style={inputStyle} type="date" min={todayStr()} value={targetDate} onChange={e => setTargetDate(e.target.value)} />
           </div>
-          <button disabled={!title || !target} onClick={() => { addGoal({ title, target: Number(target), unit }); setTitle(""); setTarget(""); setUnit(""); }} style={{ padding: "9px", borderRadius: 8, border: "none", background: theme.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: title && target ? "pointer" : "not-allowed", opacity: title && target ? 1 : 0.5 }}>Add goal</button>
+          {!targetDate && (
+            <div style={{ display: "flex", gap: 8 }}>
+              <input style={inputStyle} type="number" placeholder="Target" value={target} onChange={e => setTarget(e.target.value)} />
+              <input style={inputStyle} placeholder="Unit e.g. km" value={unit} onChange={e => setUnit(e.target.value)} />
+            </div>
+          )}
+          <button disabled={!title || !(targetDate || target)} onClick={() => { addGoal(targetDate ? { title, targetDate, target: 0, unit: "" } : { title, target: Number(target), unit }); setTitle(""); setTarget(""); setUnit(""); setTargetDate(""); }} style={{ padding: "9px", borderRadius: 8, border: "none", background: theme.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: title && (targetDate || target) ? "pointer" : "not-allowed", opacity: title && (targetDate || target) ? 1 : 0.5 }}>Add goal</button>
         </div>
       </Card>
     </div>
@@ -874,14 +952,13 @@ function TasksTab({ theme, tasks, addTask, toggleTask, cycleTaskPriority, update
           ))}
           {sorted.length === 0 && <div style={{ fontSize: 13, color: theme.muted, textAlign: "center", padding: "10px 0" }}>No tasks yet — add one above.</div>}
         </div>
-        <div style={{ fontSize: 11, color: theme.muted, marginTop: 10 }}>Optional: tap "Remind me" on a task to get a push notification at that time if it's still open.</div>
       </Card>
     </div>
   );
 }
 
 /* ---------- NOTES ---------- */
-function NotesTab({ theme, notes, addNote, updateNote, deleteNote }) {
+function NotesTab({ theme, notes, addNote, updateNote, deleteNote, noteBusy }) {
   const [adding, setAdding] = useState(false); const [title, setTitle] = useState(""); const [content, setContent] = useState("");
   const [openId, setOpenId] = useState(null);
   const inputStyle = inputStyleBase(theme);
@@ -899,12 +976,13 @@ function NotesTab({ theme, notes, addNote, updateNote, deleteNote }) {
       ) : (
         <button onClick={() => setAdding(true)} style={dashedBtn(theme)}><Plus size={14} /> New note</button>
       )}
+      {noteBusy && <div style={{ fontSize: 13, color: theme.accent, textAlign: "center" }}>✨ Writing today's note…</div>}
       {notes.map(n => {
         const open = openId === n.id;
         return (
           <Card key={n.id} theme={theme}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", cursor: "pointer" }} onClick={() => setOpenId(open ? null : n.id)}>
-              <div style={{ fontWeight: 700, fontSize: 14 }}>{n.title}</div>
+              <div style={{ fontWeight: 700, fontSize: 14 }}>{n.auto ? "✨ " : ""}{n.title}</div>
               <IconBtn theme={theme} danger onClick={(e) => { e.stopPropagation(); deleteNote(n.id); }}><Trash2 size={12} /></IconBtn>
             </div>
             {open ? (
@@ -1088,7 +1166,6 @@ function SettingsPanel({ theme, themeKey, changeTheme, waterGoal, changeWaterGoa
         </div>
 
         <div style={{ fontSize: 12, fontWeight: 700, color: theme.muted, textTransform: "uppercase", marginBottom: 8 }}>App layout</div>
-        <div style={{ marginBottom: 8, fontSize: 11, color: theme.muted }}>Turn off any tab you don't use — you can always turn it back on later. Today always stays, as your home screen.</div>
         <div style={{ display: "flex", flexDirection: "column", gap: 2, marginBottom: 18 }}>
           {ALL_NAV_ITEMS.filter(item => item.key !== "today").map(item => {
             const Icon = item.icon;
@@ -1103,14 +1180,12 @@ function SettingsPanel({ theme, themeKey, changeTheme, waterGoal, changeWaterGoa
         </div>
 
         <div style={{ fontSize: 12, fontWeight: 700, color: theme.muted, textTransform: "uppercase", marginBottom: 8 }}>Parental control</div>
-        <div style={{ marginBottom: 8, fontSize: 11, color: theme.muted }}>A daily summary of today's log (workout, water, meals, habits) is emailed automatically each evening to this address.</div>
         <div style={{ display: "flex", gap: 8, marginBottom: 18 }}>
           <input style={inputStyle} type="email" placeholder="parent@example.com" value={emailDraft} onChange={e => setEmailDraft(e.target.value)} />
           <button onClick={() => { changeParentEmail(emailDraft); setSavedMsg("Saved ✓"); setTimeout(() => setSavedMsg(""), 1500); }} style={{ padding: "9px 14px", borderRadius: 8, border: "none", background: theme.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: "pointer", whiteSpace: "nowrap" }}>{savedMsg || "Save"}</button>
         </div>
 
         <div style={{ fontSize: 12, fontWeight: 700, color: theme.muted, textTransform: "uppercase", marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}><Bell size={13} /> Reminders</div>
-        <div style={{ marginBottom: 8, fontSize: 11, color: theme.muted }}>Get a push notification for meal times, water, and habit/workout reminders — even when the app is closed.</div>
         {notifPermission === "granted" ? (
           <div style={{ fontSize: 13, color: theme.accent, fontWeight: 600, marginBottom: 8 }}><Check size={14} style={{ verticalAlign: "-2px", marginRight: 4 }} />Push notifications enabled</div>
         ) : notifPermission === "denied" ? (

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { inputStyleBase } from "./ui";
+import { inputStyleBase, InfoButton } from "./ui";
 import { loadJSON, saveJSON } from "./lib/storage";
 import { registerForPush } from "./lib/firebase";
 
@@ -40,7 +40,7 @@ export default function NotifySettings({ theme }) {
 
   return (
     <div style={{ marginTop: 6, marginBottom: 8 }}>
-      <div style={{ fontSize: 12, color: theme.muted, marginBottom: 6 }}>💧 Water reminder every</div>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}><span style={{ fontSize: 12, color: theme.muted }}>💧 Water reminder every</span><InfoButton theme={theme} title="Get reminders on your phone" steps={["Tap Enable push notifications and choose Allow.","Install the app: browser menu, then Add to Home screen. On iPhone use Safari, Share, then Add to Home Screen.","Android: phone Settings, Apps, Chrome, Battery, then Unrestricted.","Tap Connect this phone, then Send test notification."]} /></div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 8 }}>
         <select style={{ ...inputStyle, width: 120 }} value={wr.everyMin || 120} onChange={(e) => update({ everyMin: Number(e.target.value) })}>
           <option value={60}>1 hour</option><option value={90}>1.5 hours</option>
@@ -60,7 +60,6 @@ export default function NotifySettings({ theme }) {
           </div>
         ))}
       </div>
-      <div style={{ fontSize: 11, color: theme.muted, marginBottom: 8 }}>Water stops for the day once you reach your goal. A meal reminder is skipped if you already logged that meal. Habit and task reminders use the "Remind me" time you set on each one.</div>
       <button onClick={connect} disabled={connecting} style={{ padding: "7px 12px", borderRadius: 8, border: "none", background: theme.accent, color: "#fff", fontSize: 12, fontWeight: 600, cursor: "pointer", marginRight: 8 }}>{connecting ? "Connecting…" : "Connect this phone"}</button>
       <button onClick={test} style={{ padding: "7px 12px", borderRadius: 8, border: `1px solid ${theme.border}`, background: "transparent", color: theme.text, fontSize: 12, cursor: "pointer" }}>Send test notification</button>
       {msg && <span style={{ fontSize: 12, color: theme.muted, marginLeft: 8 }}>{msg}</span>}

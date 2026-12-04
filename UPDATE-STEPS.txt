@@ -1,38 +1,12 @@
-FIT TRACKER v5 - background notifications (free) + everything from earlier updates
-
-PART A - Put the files in
-Copy into your fit-tracker-app folder, replacing old ones (keep exact names):
-  package.json            (new: adds firebase-admin)
-  package-lock.json
+This zip has everything (replaces v8, v9, v10). Copy these 6 files into your fit-tracker-app folder, replacing old ones:
   api\ai.js
-  api\cron.js             (new)
   src\App.jsx
   src\AiFeatures.jsx
-  src\foodDb.js
-  src\NotifySettings.jsx  (new)
-
-PART B - Give the server permission to send notifications
-1. Open console.firebase.google.com > your project > gear icon > Project settings > Service accounts tab.
-2. Click "Generate new private key" > Generate key. A .json file downloads.
-3. Right-click it > Open with Notepad > Ctrl+A > Ctrl+C. (Never share or upload this file.)
-4. Vercel > your project > Settings > Environment Variables. Add two:
-     Name: FIREBASE_SERVICE_ACCOUNT   Value: paste the whole text   > Save
-     Name: CRON_SECRET                Value: any long secret, e.g. fit-Kq82-secret-7731 > Save
-5. In cmd inside the folder:  git add -A   then   git commit -m "Background notifications"   then   git push
-6. Wait until Vercel shows Ready.
-
-PART C - Test the server
-Open this in your browser (put your secret at the end):
-  https://fit-tracker-app-one-iota.vercel.app/api/cron?key=YOUR_SECRET
-Good: {"ok":true,"users":1,"sent":0,...}   ("users":0 means no phone is registered yet - do Part E first)
-Error "Unauthorized" = wrong secret. Error about FIREBASE_SERVICE_ACCOUNT = step 4 not saved, redeploy.
-
-PART D - Free timer (cron-job.org)
-1. Go to cron-job.org > Sign up (free) > confirm email > log in.
-2. Create cronjob. Title: fit tracker. URL: the same link as Part C. Schedule: every 5 minutes. Save.
-
-PART E - Turn on in the app (on your phone)
-Open the app > Settings > Reminders > Enable push notifications > Allow.
-Then tap "Send test notification".
-Android: install the app (Chrome menu > Add to Home screen). Phone Settings > Apps > Chrome > Battery > Unrestricted.
-iPhone: needs iOS 16.4 or newer, and you must Add to Home Screen first, then open it from the home screen.
+  src\NotifySettings.jsx
+  src\main.jsx
+  src\ui.jsx
+Then in cmd inside that folder:
+  git add -A
+  git commit -m "Update"
+  git push
+Wait for Vercel to show Ready, then open the site in an Incognito window.

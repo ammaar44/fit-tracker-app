@@ -57,3 +57,33 @@ export function ErrorText({ children }) {
 export function Label({ theme, children }) {
   return <div style={{ fontSize: 11, fontWeight: 700, color: theme.muted, marginBottom: 4 }}>{children}</div>;
 }
+
+export function Popup({ theme, title, onClose, children, actions }) {
+  return (
+    <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.65)", zIndex: 2000, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
+      <div onClick={(e) => e.stopPropagation()} style={{ width: "100%", maxWidth: 380, background: theme.surface, color: theme.text, border: `1px solid ${theme.border}`, borderRadius: 16, padding: 18, boxShadow: "0 12px 40px rgba(0,0,0,0.5)" }}>
+        {title && <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 10 }}>{title}</div>}
+        <div style={{ fontSize: 13, lineHeight: 1.55, color: theme.text }}>{children}</div>
+        <div style={{ display: "flex", gap: 8, marginTop: 14, justifyContent: "flex-end" }}>
+          {actions}
+          <button onClick={onClose} style={{ padding: "8px 14px", borderRadius: 8, border: `1px solid ${theme.border}`, background: "transparent", color: theme.text, fontSize: 13, cursor: "pointer" }}>{actions ? "Cancel" : "Got it"}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Small round "i" button that opens a popup with short steps (used instead of helper text).
+export function InfoButton({ theme, title, steps }) {
+  const [open, setOpen] = React.useState(false);
+  return (
+    <>
+      <button aria-label="Help" onClick={() => setOpen(true)} style={{ width: 22, height: 22, borderRadius: "50%", border: `1px solid ${theme.border}`, background: "transparent", color: theme.muted, fontSize: 12, fontWeight: 700, cursor: "pointer", lineHeight: 1, padding: 0 }}>i</button>
+      {open && (
+        <Popup theme={theme} title={title} onClose={() => setOpen(false)}>
+          <ol style={{ margin: 0, paddingLeft: 18, display: "flex", flexDirection: "column", gap: 6 }}>{steps.map((t, i) => <li key={i}>{t}</li>)}</ol>
+        </Popup>
+      )}
+    </>
+  );
+}

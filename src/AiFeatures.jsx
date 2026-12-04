@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Camera, Sparkles, Eye, Send, Check, X, Plus, Dumbbell, CalendarClock, GraduationCap, Image as ImageIcon, Square as StopIcon, Play, Minus, Heart, Footprints, Watch, Search } from "lucide-react";
-import { Card, Pill, IconBtn, SectionTitle, inputStyleBase, dashedBtn, PrimaryBtn, GhostBtn, ErrorText, Label } from "./ui";
+import { Card, Pill, IconBtn, SectionTitle, inputStyleBase, dashedBtn, PrimaryBtn, GhostBtn, ErrorText, Label, Popup, InfoButton } from "./ui";
 import { callAI, fileToBase64, videoFrame, sigDiff } from "./lib/ai";
 import { loadJSON, saveJSON } from "./lib/storage";
 import { CUISINES, FOOD_DB, searchFoods } from "./foodDb";
@@ -115,7 +115,6 @@ export function ScanMeal({ theme, onAdd }) {
           </PrimaryBtn>
         </>
       )}
-      <div style={{ fontSize: 10, color: theme.muted }}>AI estimates are approximate. Photos go to Google's free Gemini AI (which may use them to improve its products) and aren't saved by this app.</div>
     </div>
   );
 }
@@ -197,7 +196,6 @@ export function FoodBrowser({ theme, onAdd }) {
           <PrimaryBtn theme={theme} onClick={() => { onAdd({ name: qty > 1 ? `${selected.name} ×${qty}` : selected.name, type, calories: selected.calories * qty, protein_g: selected.protein_g * qty, carbs_g: selected.carbs_g * qty, fat_g: selected.fat_g * qty }); setSelected(null); setQty(1); }}>Add to log</PrimaryBtn>
         </div>
       )}
-      {searching && <div style={{ fontSize: 10, color: theme.muted }}>AI search sends only the dish name to Google's free Gemini AI. Values are estimates.</div>}
     </div>
   );
 }
@@ -288,7 +286,7 @@ export function HealthSync({ theme }) {
 
   return (
     <Card theme={theme}>
-      <SectionTitle theme={theme} icon={Watch}>Watch & health</SectionTitle>
+      <SectionTitle theme={theme} icon={Watch} right={<InfoButton theme={theme} title="Add your watch data" steps={["Open your watch app (Fitbit, Noise, boAt, Mi Fit, Apple Health, Samsung Health, Google Fit...).","Take a screenshot of today's steps, sleep or heart rate.","Tap \"Import from watch app screenshot\" here and pick it.","Live heart rate needs Chrome and a watch with heart rate broadcast turned on."]} />}>Health</SectionTitle>
       <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 10 }}>
         <Footprints size={22} color={theme.accent} />
         <div style={{ flex: 1 }}>
@@ -301,7 +299,6 @@ export function HealthSync({ theme }) {
       <PrimaryBtn theme={theme} onClick={() => fileRef.current && fileRef.current.click()} disabled={busy} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, marginBottom: 8 }}>
         <ImageIcon size={15} /> {busy ? "Reading screenshot…" : "Import from watch app screenshot"}
       </PrimaryBtn>
-      <div style={{ fontSize: 11, color: theme.muted, marginBottom: 10 }}>Works with any watch or band (Noise, boAt, Fitbit, Mi, Apple Health, Samsung, Google Fit…). Open its app, take a screenshot of today's steps / sleep, and pick it here.</div>
       {note && <div style={{ fontSize: 12, color: theme.accent, marginBottom: 8 }}>{note}</div>}
       <ErrorText>{error}</ErrorText>
 
@@ -329,9 +326,6 @@ export function HealthSync({ theme }) {
               </>
             : <GhostBtn theme={theme} onClick={connectHR} disabled={!canBle || bleState === "connecting"} style={{ padding: "5px 9px", fontSize: 11 }}>{bleState === "connecting" ? "Connecting…" : "Connect"}</GhostBtn>}
         </div>
-        <div style={{ fontSize: 10, color: theme.muted, marginTop: 6 }}>
-          {canBle ? "Needs a watch that can broadcast heart rate over Bluetooth (turn on 'Heart rate broadcast' on the watch). Steps can't be read this way." : "Live heart rate needs Chrome on Android or a computer. Use the screenshot import or type the numbers instead."}
-        </div>
       </div>
 
       <div style={{ display: "flex", alignItems: "flex-end", gap: 6, height: 64 }}>
@@ -341,7 +335,6 @@ export function HealthSync({ theme }) {
             <div style={{ fontSize: 9, color: theme.muted }}>{new Date(h.d + "T00:00:00").toLocaleDateString(undefined, { weekday: "narrow" })}</div>
           </div>); })}
       </div>
-      <div style={{ fontSize: 10, color: theme.muted, marginTop: 6, textAlign: "center" }}>Last 7 days of steps. Screenshots go to Google's free Gemini AI and aren't saved by this app.</div>
     </Card>
   );
 }
@@ -442,7 +435,7 @@ function ChatThread({ theme, task, placeholder, quick, context, subject, allowIm
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       {allowImage && photo.input((b64) => setImg(b64), setError)}
-      {thread.length === 0 && <div style={{ fontSize: 12, color: theme.muted }}>{emptyHint}</div>}
+      {thread.length === 0 && emptyHint && <div style={{ fontSize: 12, color: theme.muted }}>{emptyHint}</div>}
       {thread.length === 0 && quick && (
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
           {quick.map((q) => <Pill key={q} theme={theme} onClick={() => send(q)} style={{ padding: "6px 12px", fontSize: 12 }}>{q}</Pill>)}
@@ -476,8 +469,17 @@ function ChatThread({ theme, task, placeholder, quick, context, subject, allowIm
 export function DoubtSolver({ theme, subject }) {
   return (
     <ChatThread theme={theme} task="doubt" subject={subject} allowImage
-      placeholder="Type your doubt…" emptyHint="Stuck on something? Type it, or tap the camera to snap the question from your book."
+      placeholder="Type your doubt…"
       quick={null} />
+  );
+}
+
+/* ======================= Camera permission popup ======================= */
+function CameraConsent({ theme, onAllow, onClose }) {
+  return (
+    <Popup theme={theme} title="Allow camera checks?" onClose={onClose} actions={<PrimaryBtn theme={theme} onClick={onAllow} style={{ padding: "8px 14px" }}>Allow</PrimaryBtn>}>
+      Small snapshots from your camera are sent to an online AI service to check you. This app doesn't save them. The service may use them to improve its products.
+    </Popup>
   );
 }
 
@@ -504,6 +506,7 @@ const fmtSecs = (s) => (s >= 60 ? `${Math.round(s / 60)} min` : `${Math.round(s)
 export function SmartFocus({ theme, distractionsToday, onDistraction }) {
   const [running, setRunning] = useState(false);
   const [consent, setConsent] = useState(false);
+  const [askConsent, setAskConsent] = useState(false);
   const [topic, setTopic] = useState("");
   const [status, setStatus] = useState(null);
   const [alertBox, setAlertBox] = useState(null);
@@ -602,7 +605,6 @@ export function SmartFocus({ theme, distractionsToday, onDistraction }) {
   }, []); // eslint-disable-line
 
   const start = async () => {
-    if (!consent) return;
     if (!(await startCamera())) return;
     saveJSON("ai-camera-consent", { ok: true });
     Object.assign(s, { running: true, busy: false, lastSig: null, lastApiAt: 0, lastState: "", bad: 0, phoneOkUntil: 0, pausedUntil: 0, note: "", alertOpen: false, lastAlertAt: 0 });
@@ -628,21 +630,15 @@ export function SmartFocus({ theme, distractionsToday, onDistraction }) {
 
   return (
     <Card theme={theme} style={{ width: "100%" }}>
-      <SectionTitle theme={theme} icon={Eye}>Smart focus (AI camera)</SectionTitle>
-      <div style={{ fontSize: 12, color: theme.muted, marginBottom: 10 }}>
-        Prop your phone or laptop so the front camera sees you and your desk. If you pick up your phone, look away or leave the app, it nudges you and asks if you have a doubt.
-      </div>
+      <SectionTitle theme={theme} icon={Eye}>Smart focus</SectionTitle>
+      {askConsent && <CameraConsent theme={theme} onClose={() => setAskConsent(false)} onAllow={() => { setConsent(true); saveJSON("ai-camera-consent", { ok: true, at: Date.now() }); setAskConsent(false); start(); }} />}
 
       <video ref={videoRef} playsInline muted style={{ display: running ? "block" : "none", width: 112, height: 84, objectFit: "cover", borderRadius: 10, transform: "scaleX(-1)", background: "#000", marginBottom: 10 }} />
 
       {!running ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <input style={inputStyle} placeholder="What are you studying? (optional) e.g. Physics" value={topic} onChange={(e) => setTopic(e.target.value)} />
-          <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 12, color: theme.muted, cursor: "pointer" }}>
-            <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} style={{ marginTop: 2 }} />
-            <span>I allow Fit Tracker to send small camera snapshots to Google's free Gemini AI to check my focus. The app doesn't save them, but Google may use free-tier data to improve its products.</span>
-          </label>
-          <PrimaryBtn theme={theme} disabled={!consent} onClick={start} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}><Play size={14} /> Start smart focus</PrimaryBtn>
+          <PrimaryBtn theme={theme} onClick={() => (consent ? start() : setAskConsent(true))} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}><Play size={14} /> Start smart focus</PrimaryBtn>
         </div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -687,218 +683,6 @@ export function SmartFocus({ theme, distractionsToday, onDistraction }) {
   );
 }
 
-/* ======================= AI workout plan builder ======================= */
-function normalizePlan(plan) {
-  if (!plan || typeof plan !== "object") return null;
-  const stamp = Date.now();
-  const out = {};
-  let trainDays = 0;
-  DAY_KEYS.forEach((d, di) => {
-    const p = plan[d] || {};
-    const exercises = (Array.isArray(p.exercises) ? p.exercises : []).slice(0, 10).map((e, i) => ({
-      id: `e${stamp}${di}${i}`, name: String(e.name || "Exercise").slice(0, 50), sets: clampInt(e.sets, 1, 10, 3), reps: clampInt(e.reps, 1, 60, 10),
-    }));
-    if (exercises.length) trainDays++;
-    out[d] = { name: exercises.length ? String(p.name || "Workout").slice(0, 30) : "Rest", exercises };
-  });
-  return trainDays > 0 ? out : null;
-}
-
-function PlanBuilder({ theme, ctx, savePlan }) {
-  const [goal, setGoal] = useState("Build muscle");
-  const [level, setLevel] = useState("Beginner");
-  const [days, setDays] = useState(4);
-  const [equipment, setEquipment] = useState("Full gym");
-  const [minutes, setMinutes] = useState(60);
-  const [notes, setNotes] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [preview, setPreview] = useState(null);
-  const [summary, setSummary] = useState("");
-  const [applied, setApplied] = useState(false);
-  const inputStyle = inputStyleBase(theme);
-
-  const generate = async () => {
-    setBusy(true); setError(""); setPreview(null); setApplied(false);
-    const res = await callAI("plan", { input: { goal, level, daysPerWeek: days, equipment, minutesPerSession: minutes, notes, profile: { age: ctx.age, heightCm: ctx.profile?.heightCm, weightKg: ctx.profile?.weightKg } } });
-    setBusy(false);
-    if (!res.ok) { setError(res.error); return; }
-    const norm = normalizePlan(res.data?.plan);
-    if (!norm) { setError("The AI's plan wasn't usable. Please try again."); return; }
-    setPreview(norm); setSummary(String(res.data?.summary || "").slice(0, 200));
-  };
-
-  return (
-    <Card theme={theme}>
-      <SectionTitle theme={theme} icon={Dumbbell}>AI workout plan</SectionTitle>
-      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-        <div style={{ display: "flex", gap: 8 }}>
-          <div style={{ flex: 1 }}><Label theme={theme}>Goal</Label>
-            <select style={inputStyle} value={goal} onChange={(e) => setGoal(e.target.value)}>{["Build muscle", "Lose fat", "Get stronger", "Stay fit", "Improve stamina"].map((o) => <option key={o}>{o}</option>)}</select></div>
-          <div style={{ flex: 1 }}><Label theme={theme}>Level</Label>
-            <select style={inputStyle} value={level} onChange={(e) => setLevel(e.target.value)}>{["Beginner", "Intermediate", "Advanced"].map((o) => <option key={o}>{o}</option>)}</select></div>
-        </div>
-        <div style={{ display: "flex", gap: 8 }}>
-          <div style={{ flex: 1 }}><Label theme={theme}>Equipment</Label>
-            <select style={inputStyle} value={equipment} onChange={(e) => setEquipment(e.target.value)}>{["Full gym", "Dumbbells at home", "Bodyweight only", "Resistance bands"].map((o) => <option key={o}>{o}</option>)}</select></div>
-          <div style={{ flex: 1 }}><Label theme={theme}>Time / session</Label>
-            <select style={inputStyle} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>{[30, 45, 60, 75, 90].map((o) => <option key={o} value={o}>{o} min</option>)}</select></div>
-        </div>
-        <div><Label theme={theme}>Days per week</Label>
-          <div style={{ display: "flex", gap: 6 }}>{[2, 3, 4, 5, 6].map((n) => <Pill key={n} theme={theme} active={days === n} onClick={() => setDays(n)} style={{ padding: "6px 14px" }}>{n}</Pill>)}</div></div>
-        <input style={inputStyle} placeholder="Notes (optional): injuries, favourite exercises…" value={notes} onChange={(e) => setNotes(e.target.value)} />
-        <PrimaryBtn theme={theme} disabled={busy} onClick={generate}>{busy ? "Building your plan…" : "Build my plan"}</PrimaryBtn>
-        <ErrorText>{error}</ErrorText>
-      </div>
-
-      {preview && (
-        <div style={{ marginTop: 14, display: "flex", flexDirection: "column", gap: 8 }}>
-          {summary && <div style={{ fontSize: 12, color: theme.muted }}>{summary}</div>}
-          {DAY_KEYS.map((d) => (
-            <div key={d} style={{ background: theme.surface2, borderRadius: 10, padding: "8px 10px" }}>
-              <div style={{ fontSize: 13, fontWeight: 700 }}>{d} · {preview[d].name}</div>
-              {preview[d].exercises.map((e) => <div key={e.id} style={{ fontSize: 12, color: theme.muted }}>{e.name} · {e.sets}×{e.reps}</div>)}
-            </div>
-          ))}
-          <div style={{ display: "flex", gap: 8 }}>
-            <PrimaryBtn theme={theme} disabled={applied} style={{ flex: 1 }} onClick={() => { savePlan(preview); setApplied(true); }}>
-              {applied ? <><Check size={14} style={{ verticalAlign: "-2px" }} /> Applied. See the Train tab</> : "Use this plan"}
-            </PrimaryBtn>
-            <GhostBtn theme={theme} onClick={generate} disabled={busy}>Redo</GhostBtn>
-          </div>
-          {!applied && <div style={{ fontSize: 11, color: theme.muted }}>Using it replaces your current weekly plan.</div>}
-        </div>
-      )}
-    </Card>
-  );
-}
-
-/* ======================= AI timetable builder ======================= */
-const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
-const KINDS = ["study", "class", "workout", "meal", "rest", "sleep", "free"];
-function normalizeWeek(week) {
-  if (!week || typeof week !== "object") return null;
-  const out = {}; let count = 0;
-  DAY_KEYS.forEach((d) => {
-    const blocks = (Array.isArray(week[d]) ? week[d] : [])
-      .filter((b) => b && TIME_RE.test(b.start) && TIME_RE.test(b.end) && b.title)
-      .map((b) => ({ start: b.start, end: b.end, title: String(b.title).slice(0, 80), kind: KINDS.includes(b.kind) ? b.kind : "free" }))
-      .sort((a, b) => a.start.localeCompare(b.start));
-    count += blocks.length; out[d] = blocks;
-  });
-  return count > 0 ? out : null;
-}
-
-function TimetableBuilder({ theme, ctx, plan, addTasks }) {
-  const [wake, setWake] = useState("06:00");
-  const [sleep, setSleep] = useState("22:30");
-  const [hasClass, setHasClass] = useState(true);
-  const [classFrom, setClassFrom] = useState("09:00");
-  const [classTo, setClassTo] = useState("16:00");
-  const [classDays, setClassDays] = useState("Mon-Fri");
-  const [subjects, setSubjects] = useState("");
-  const [goalText, setGoalText] = useState("");
-  const [studyHours, setStudyHours] = useState(3);
-  const [workoutTime, setWorkoutTime] = useState("Evening");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [saved, setSaved] = useState(null); // { week, summary, createdAt }
-  const [selDay, setSelDay] = useState(todayKey());
-  const [withReminders, setWithReminders] = useState(false);
-  const [addedMsg, setAddedMsg] = useState("");
-  const inputStyle = inputStyleBase(theme);
-
-  useEffect(() => { (async () => { const t = await loadJSON("timetable", null); if (t?.week) setSaved(t); })(); }, []);
-
-  const generate = async () => {
-    setBusy(true); setError(""); setAddedMsg("");
-    const workoutDays = DAY_KEYS.filter((d) => (plan?.[d]?.exercises || []).length > 0);
-    const input = {
-      wakeTime: wake, bedTime: sleep, classes: hasClass ? { from: classFrom, to: classTo, days: classDays } : null,
-      subjects: subjects.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 12), goalOrExam: goalText,
-      selfStudyHoursPerDay: studyHours, workoutDays: workoutTime === "No workout" ? [] : workoutDays, workoutPreferredTime: workoutTime,
-      age: ctx.age,
-    };
-    const res = await callAI("timetable", { input });
-    setBusy(false);
-    if (!res.ok) { setError(res.error); return; }
-    const week = normalizeWeek(res.data?.week);
-    if (!week) { setError("The AI's timetable wasn't usable. Please try again."); return; }
-    const next = { week, summary: String(res.data?.summary || "").slice(0, 200), createdAt: Date.now() };
-    setSaved(next); saveJSON("timetable", next);
-  };
-
-  const dayBlocks = saved?.week?.[selDay] || [];
-  const kindColor = (k) => ({ study: theme.accent, class: theme.accent2, workout: theme.accent3, meal: theme.accent4 || theme.accent2 }[k] || theme.muted);
-  const addToTasks = () => {
-    const list = dayBlocks.filter((b) => b.kind === "study" || b.kind === "workout").map((b) => ({ text: `${b.start} ${b.title}`, remindAt: withReminders ? b.start : undefined }));
-    if (!list.length) { setAddedMsg("No study or workout blocks today."); return; }
-    addTasks(list); setAddedMsg(`Added ${list.length} tasks.`);
-  };
-
-  return (
-    <Card theme={theme}>
-      <SectionTitle theme={theme} icon={CalendarClock}>AI timetable</SectionTitle>
-      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-        <div style={{ display: "flex", gap: 8 }}>
-          <div style={{ flex: 1 }}><Label theme={theme}>Wake up</Label><input style={inputStyle} type="time" value={wake} onChange={(e) => setWake(e.target.value)} /></div>
-          <div style={{ flex: 1 }}><Label theme={theme}>Bedtime</Label><input style={inputStyle} type="time" value={sleep} onChange={(e) => setSleep(e.target.value)} /></div>
-        </div>
-        <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, cursor: "pointer" }}>
-          <input type="checkbox" checked={hasClass} onChange={(e) => setHasClass(e.target.checked)} /> I have school / college / work hours
-        </label>
-        {hasClass && (
-          <div style={{ display: "flex", gap: 8 }}>
-            <div style={{ flex: 1 }}><Label theme={theme}>From</Label><input style={inputStyle} type="time" value={classFrom} onChange={(e) => setClassFrom(e.target.value)} /></div>
-            <div style={{ flex: 1 }}><Label theme={theme}>To</Label><input style={inputStyle} type="time" value={classTo} onChange={(e) => setClassTo(e.target.value)} /></div>
-            <div style={{ flex: 1 }}><Label theme={theme}>Days</Label>
-              <select style={inputStyle} value={classDays} onChange={(e) => setClassDays(e.target.value)}>{["Mon-Fri", "Mon-Sat", "Mon-Thu"].map((o) => <option key={o}>{o}</option>)}</select></div>
-          </div>
-        )}
-        <div><Label theme={theme}>Subjects (comma separated)</Label><input style={inputStyle} placeholder="Maths, Physics, Chemistry, English" value={subjects} onChange={(e) => setSubjects(e.target.value)} /></div>
-        <div><Label theme={theme}>Exam / goal (optional)</Label><input style={inputStyle} placeholder="e.g. Unit test in 2 weeks, weak in Physics" value={goalText} onChange={(e) => setGoalText(e.target.value)} /></div>
-        <div style={{ display: "flex", gap: 8 }}>
-          <div style={{ flex: 1 }}><Label theme={theme}>Self-study / day</Label>
-            <select style={inputStyle} value={studyHours} onChange={(e) => setStudyHours(Number(e.target.value))}>{[1, 2, 3, 4, 5, 6].map((o) => <option key={o} value={o}>{o} hr</option>)}</select></div>
-          <div style={{ flex: 1 }}><Label theme={theme}>Workout time</Label>
-            <select style={inputStyle} value={workoutTime} onChange={(e) => setWorkoutTime(e.target.value)}>{["Morning", "Evening", "No workout"].map((o) => <option key={o}>{o}</option>)}</select></div>
-        </div>
-        <PrimaryBtn theme={theme} disabled={busy} onClick={generate}>{busy ? "Building your timetable…" : saved ? "Rebuild timetable" : "Build my timetable"}</PrimaryBtn>
-        <div style={{ fontSize: 11, color: theme.muted }}>Workout slots follow the days in your Train plan.</div>
-        <ErrorText>{error}</ErrorText>
-      </div>
-
-      {saved?.week && (
-        <div style={{ marginTop: 14, display: "flex", flexDirection: "column", gap: 8 }}>
-          {saved.summary && <div style={{ fontSize: 12, color: theme.muted }}>{saved.summary}</div>}
-          <div style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 2 }}>
-            {DAY_KEYS.map((d) => <Pill key={d} theme={theme} active={selDay === d} onClick={() => { setSelDay(d); setAddedMsg(""); }} style={{ padding: "6px 12px", fontSize: 12 }}>{d}{d === todayKey() ? " •" : ""}</Pill>)}
-          </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            {dayBlocks.length === 0 && <div style={{ fontSize: 13, color: theme.muted }}>Nothing scheduled.</div>}
-            {dayBlocks.map((b, i) => (
-              <div key={i} style={{ display: "flex", gap: 10, alignItems: "center", padding: "7px 10px", borderRadius: 10, background: theme.surface2 }}>
-                <span style={{ width: 8, height: 8, borderRadius: "50%", background: kindColor(b.kind), flexShrink: 0 }} />
-                <span style={{ fontSize: 11, color: theme.muted, width: 86, flexShrink: 0 }}>{b.start}–{b.end}</span>
-                <span style={{ fontSize: 13 }}>{b.title}</span>
-              </div>
-            ))}
-          </div>
-          {selDay === todayKey() && dayBlocks.length > 0 && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12, color: theme.muted, cursor: "pointer" }}>
-                <input type="checkbox" checked={withReminders} onChange={(e) => setWithReminders(e.target.checked)} /> Also set a reminder at each start time
-              </label>
-              <GhostBtn theme={theme} onClick={addToTasks} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}><Plus size={14} /> Add today's study and workout blocks to Tasks</GhostBtn>
-              {addedMsg && <div style={{ fontSize: 12, color: theme.accent }}>{addedMsg}</div>}
-            </div>
-          )}
-        </div>
-      )}
-    </Card>
-  );
-}
-
 /* ======================= The AI tab ======================= */
 
 /* ======================= Live workout coach (camera form check) ======================= */
@@ -914,6 +698,7 @@ const FORM_COLOR = { good: "#2fb344", fix: "#f59f00", rest: "#8a8f9c", away: "#8
 const FORM_LABEL = { good: "Good form", fix: "Fix this", rest: "Resting", away: "Not in view", phone: "On phone", unclear: "Can't see well" };
 
 export function WorkoutCoach({ theme, defaultExercise }) {
+  const [askConsent, setAskConsent] = useState(false);
   const [running, setRunning] = useState(false);
   const [consent, setConsent] = useState(false);
   const [exercise, setExercise] = useState(defaultExercise || "");
@@ -996,12 +781,8 @@ export function WorkoutCoach({ theme, defaultExercise }) {
   return (
     <Card theme={theme}>
       <SectionTitle theme={theme} icon={Eye}>Live workout coach</SectionTitle>
-      {!consent && !running ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          <div style={{ fontSize: 12, color: theme.muted }}>Prop your phone so your whole body is in view. Every few seconds one small snapshot is sent to Google's free Gemini AI (which may use it to improve its products). Nothing is saved by this app. Not a substitute for a real trainer.</div>
-          <PrimaryBtn theme={theme} onClick={acceptConsent}>I understand, enable camera coaching</PrimaryBtn>
-        </div>
-      ) : (
+      {askConsent && <CameraConsent theme={theme} onClose={() => setAskConsent(false)} onAllow={() => { acceptConsent(); setAskConsent(false); start(); }} />}
+      {(
         <>
           <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
             <input style={{ ...inputStyle, flex: 1 }} placeholder="Exercise (optional) e.g. squat" value={exercise} onChange={(e) => setExercise(e.target.value)} />
@@ -1021,11 +802,11 @@ export function WorkoutCoach({ theme, defaultExercise }) {
           <ErrorText>{camError || aiError}</ErrorText>
           <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center" }}>
             {!running
-              ? <PrimaryBtn theme={theme} onClick={start} style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}><Play size={14} /> Start coaching</PrimaryBtn>
+              ? <PrimaryBtn theme={theme} onClick={() => (consent ? start() : setAskConsent(true))} style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}><Play size={14} /> Start coaching</PrimaryBtn>
               : <PrimaryBtn theme={theme} onClick={stop} style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}><StopIcon size={14} /> Stop</PrimaryBtn>}
             <label style={{ fontSize: 12, color: theme.muted, display: "flex", alignItems: "center", gap: 4 }}><input type="checkbox" checked={voice} onChange={(e) => setVoice(e.target.checked)} /> Voice</label>
           </div>
-          {running && <div style={{ fontSize: 11, color: theme.muted, marginTop: 6 }}>Checks: {stats.checks} · Good: {stats.good} · Fixes: {stats.fix} · Phone: {stats.phone}. Updates every ~5 seconds.</div>}
+          {running && <div style={{ fontSize: 11, color: theme.muted, marginTop: 6 }}>Checks: {stats.checks} · Good: {stats.good} · Fixes: {stats.fix} · Phone: {stats.phone}</div>}
           {log.length > 0 && (
             <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 4 }}>
               {log.map((l) => <div key={l.t} style={{ fontSize: 12, color: l.state === "phone" ? "#e5484d" : theme.text }}>• {l.text}</div>)}
@@ -1088,50 +869,292 @@ export function HabitPlanner({ theme, ctx, habits, addHabits }) {
             </div>
           ))}
           {list.length > 0 && <PrimaryBtn theme={theme} onClick={() => { addHabits(list.map((h) => ({ name: h.name.trim(), remindAt: validTime(h.time) ? h.time : null })).filter((h) => h.name)); setList([]); setOpen(false); }}>Add {list.length} habits (with reminders)</PrimaryBtn>}
-          <div style={{ fontSize: 10, color: theme.muted }}>Each habit gets a "remind me" time. Turn on notifications in Settings to get them.</div>
         </div>
       )}
     </Card>
   );
 }
 
+/* ======================= AI weekly workout planner (asks, builds, you approve) ======================= */
+function normalizePlan(plan) {
+  if (!plan || typeof plan !== "object") return null;
+  const out = {}; let trainDays = 0;
+  DAY_KEYS.forEach((d) => {
+    const p = plan[d] || {};
+    const exercises = (Array.isArray(p.exercises) ? p.exercises : []).slice(0, 10).map((e) => ({
+      name: String(e.name || "Exercise").slice(0, 50), sets: clampInt(e.sets, 1, 10, 3), reps: clampInt(e.reps, 1, 60, 10),
+    }));
+    if (exercises.length) trainDays++;
+    out[d] = { name: exercises.length ? String(p.name || "Workout").slice(0, 30) : "Rest", exercises };
+  });
+  return trainDays > 0 ? out : null;
+}
+
+export function AiWeekPlanner({ theme, ctx, plan, savePlan }) {
+  const [open, setOpen] = useState(false);
+  const [goal, setGoal] = useState("Build muscle");
+  const [level, setLevel] = useState("Beginner");
+  const [days, setDays] = useState(4);
+  const [equipment, setEquipment] = useState("Full gym");
+  const [minutes, setMinutes] = useState(60);
+  const [notes, setNotes] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [preview, setPreview] = useState(null);
+  const [sel, setSel] = useState({});        // "Mon:0" -> true
+  const [added, setAdded] = useState({});    // day -> true
+  const inputStyle = inputStyleBase(theme);
+
+  const generate = async () => {
+    setBusy(true); setError(""); setPreview(null); setAdded({});
+    const res = await callAI("plan", { input: { goal, level, daysPerWeek: days, equipment, minutesPerSession: minutes, notes, profile: { age: ctx && ctx.age, heightCm: ctx && ctx.profile && ctx.profile.heightCm, weightKg: ctx && ctx.profile && ctx.profile.weightKg } } });
+    setBusy(false);
+    if (!res.ok) { setError(res.error); return; }
+    const norm = normalizePlan(res.data && res.data.plan);
+    if (!norm) { setError("The plan wasn't usable. Try again."); return; }
+    const all = {};
+    DAY_KEYS.forEach((d) => norm[d].exercises.forEach((_, i) => { all[`${d}:${i}`] = true; }));
+    setSel(all); setPreview(norm);
+  };
+
+  const addPicked = (onlyDay, all) => {
+    const stamp = Date.now();
+    const merged = { ...(plan || {}) };
+    const newAdded = { ...added };
+    DAY_KEYS.forEach((d, di) => {
+      if (onlyDay && d !== onlyDay) return;
+      const picked = preview[d].exercises.filter((_, i) => all || sel[`${d}:${i}`]);
+      if (!picked.length) return;
+      const cur = merged[d] || { name: "", exercises: [] };
+      const have = new Set((cur.exercises || []).map((e) => String(e.name).toLowerCase()));
+      const fresh = picked.filter((e) => !have.has(e.name.toLowerCase())).map((e, i) => ({ id: `e${stamp}${di}${i}`, ...e }));
+      merged[d] = { name: (cur.exercises || []).length && cur.name && cur.name !== "Rest" ? cur.name : preview[d].name, exercises: [...(cur.exercises || []), ...fresh] };
+      newAdded[d] = true;
+    });
+    savePlan(merged); setAdded(newAdded);
+  };
+  const tickedCount = Object.values(sel).filter(Boolean).length;
+  const toggleDay = (d, on) => { const n = { ...sel }; preview[d].exercises.forEach((_, i) => { n[`${d}:${i}`] = on; }); setSel(n); };
+  const selectAll = (on) => { const n = {}; DAY_KEYS.forEach((d) => preview[d].exercises.forEach((_, i) => { n[`${d}:${i}`] = on; })); setSel(n); };
+
+  return (
+    <Card theme={theme}>
+      <SectionTitle theme={theme} icon={Sparkles}>AI workout plan</SectionTitle>
+      {!open ? (
+        <PrimaryBtn theme={theme} onClick={() => setOpen(true)} style={{ width: "100%" }}>Build my week</PrimaryBtn>
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <div style={{ display: "flex", gap: 8 }}>
+            <div style={{ flex: 1 }}><Label theme={theme}>Goal</Label>
+              <select style={inputStyle} value={goal} onChange={(e) => setGoal(e.target.value)}>{["Build muscle", "Lose fat", "Get stronger", "Stay fit", "Improve stamina"].map((o) => <option key={o}>{o}</option>)}</select></div>
+            <div style={{ flex: 1 }}><Label theme={theme}>Level</Label>
+              <select style={inputStyle} value={level} onChange={(e) => setLevel(e.target.value)}>{["Beginner", "Intermediate", "Advanced"].map((o) => <option key={o}>{o}</option>)}</select></div>
+          </div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <div style={{ flex: 1 }}><Label theme={theme}>Equipment</Label>
+              <select style={inputStyle} value={equipment} onChange={(e) => setEquipment(e.target.value)}>{["Full gym", "Dumbbells at home", "Bodyweight only", "Resistance bands"].map((o) => <option key={o}>{o}</option>)}</select></div>
+            <div style={{ flex: 1 }}><Label theme={theme}>Time / session</Label>
+              <select style={inputStyle} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>{[30, 45, 60, 75, 90].map((o) => <option key={o} value={o}>{o} min</option>)}</select></div>
+          </div>
+          <div><Label theme={theme}>Days per week</Label>
+            <div style={{ display: "flex", gap: 6 }}>{[2, 3, 4, 5, 6].map((n) => <Pill key={n} theme={theme} active={days === n} onClick={() => setDays(n)} style={{ padding: "6px 14px" }}>{n}</Pill>)}</div></div>
+          <input style={inputStyle} placeholder="Injuries or favourite exercises (optional)" value={notes} onChange={(e) => setNotes(e.target.value)} />
+          <PrimaryBtn theme={theme} disabled={busy} onClick={generate}>{busy ? "Building…" : preview ? "Build again" : "Build"}</PrimaryBtn>
+          <ErrorText>{error}</ErrorText>
+
+          {preview && (
+            <>
+              <div style={{ display: "flex", gap: 8 }}>
+                <PrimaryBtn theme={theme} style={{ flex: 1 }} onClick={() => { selectAll(true); addPicked(null, true); }}>Add all</PrimaryBtn>
+                <GhostBtn theme={theme} style={{ flex: 1 }} disabled={!tickedCount} onClick={() => addPicked(null)}>Add ticked ({tickedCount})</GhostBtn>
+              </div>
+              {DAY_KEYS.filter((d) => preview[d].exercises.length).map((d) => {
+                const n = preview[d].exercises.length; const on = preview[d].exercises.filter((_, i) => sel[`${d}:${i}`]).length;
+                return (
+                  <div key={d} style={{ background: theme.surface2, borderRadius: 10, padding: "8px 10px" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
+                      <input type="checkbox" checked={on === n} onChange={(e) => toggleDay(d, e.target.checked)} />
+                      <div style={{ flex: 1, fontSize: 13, fontWeight: 700 }}>{d} · {preview[d].name}</div>
+                      <GhostBtn theme={theme} disabled={!on || added[d]} onClick={() => addPicked(d)} style={{ padding: "4px 10px", fontSize: 11 }}>{added[d] ? "Added ✓" : "Add day"}</GhostBtn>
+                    </div>
+                    {preview[d].exercises.map((e, i) => (
+                      <label key={i} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12, color: theme.text, padding: "2px 0", cursor: "pointer" }}>
+                        <input type="checkbox" checked={!!sel[`${d}:${i}`]} onChange={(ev) => setSel({ ...sel, [`${d}:${i}`]: ev.target.checked })} />
+                        <span style={{ flex: 1 }}>{e.name}</span><span style={{ color: theme.muted }}>{e.sets}×{e.reps}</span>
+                      </label>
+                    ))}
+                  </div>
+                );
+              })}
+            </>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+/* ======================= AI timetable (Habits tab) with tick-off ======================= */
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const KINDS = ["study", "class", "workout", "meal", "rest", "sleep", "free"];
+export const TICK_KINDS = ["study", "class", "workout", "meal", "rest"];
+function normalizeWeek(week) {
+  if (!week || typeof week !== "object") return null;
+  const out = {}; let count = 0;
+  DAY_KEYS.forEach((d) => {
+    const blocks = (Array.isArray(week[d]) ? week[d] : [])
+      .filter((b) => b && TIME_RE.test(b.start) && TIME_RE.test(b.end) && b.title)
+      .map((b) => ({ start: b.start, end: b.end, title: String(b.title).slice(0, 80), kind: KINDS.includes(b.kind) ? b.kind : "free" }))
+      .sort((a, b) => a.start.localeCompare(b.start));
+    count += blocks.length; out[d] = blocks;
+  });
+  return count > 0 ? out : null;
+}
+
+export function TimetableCard({ theme, ctx, plan, onTick, onSaved }) {
+  const [open, setOpen] = useState(false);
+  const [wake, setWake] = useState("06:00");
+  const [sleep, setSleep] = useState("22:30");
+  const [hasClass, setHasClass] = useState(true);
+  const [classFrom, setClassFrom] = useState("09:00");
+  const [classTo, setClassTo] = useState("16:00");
+  const [classDays, setClassDays] = useState("Mon-Fri");
+  const [subjects, setSubjects] = useState("");
+  const [goalText, setGoalText] = useState("");
+  const [studyHours, setStudyHours] = useState(3);
+  const [workoutTime, setWorkoutTime] = useState("Evening");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState(null);
+  const [selDay, setSelDay] = useState(todayKey());
+  const [done, setDone] = useState([]);
+  const date = isoDay(0);
+  const inputStyle = inputStyleBase(theme);
+
+  useEffect(() => { (async () => {
+    const t = await loadJSON("timetable", null); if (t && t.week) setSaved(t);
+    const d = await loadJSON(`timetable-log:${date}`, []); if (Array.isArray(d)) setDone(d);
+  })(); }, []); // eslint-disable-line
+
+  const generate = async () => {
+    setBusy(true); setError("");
+    const workoutDays = DAY_KEYS.filter((d) => ((plan && plan[d] && plan[d].exercises) || []).length > 0);
+    const input = {
+      wakeTime: wake, bedTime: sleep, classes: hasClass ? { from: classFrom, to: classTo, days: classDays } : null,
+      subjects: subjects.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 12), goalOrExam: goalText,
+      selfStudyHoursPerDay: studyHours, workoutDays: workoutTime === "No workout" ? [] : workoutDays, workoutPreferredTime: workoutTime, age: ctx && ctx.age,
+    };
+    const res = await callAI("timetable", { input });
+    setBusy(false);
+    if (!res.ok) { setError(res.error); return; }
+    const week = normalizeWeek(res.data && res.data.week);
+    if (!week) { setError("The timetable wasn't usable. Try again."); return; }
+    const next = { week, summary: String((res.data && res.data.summary) || "").slice(0, 200), createdAt: Date.now() };
+    setSaved(next); saveJSON("timetable", next); onSaved && onSaved(next); setOpen(false);
+  };
+
+  const key = (b) => `${b.start}|${b.title}`;
+  const toggle = (b) => {
+    const k = key(b); const on = !done.includes(k);
+    const next = on ? [...done, k] : done.filter((x) => x !== k);
+    setDone(next); saveJSON(`timetable-log:${date}`, next); onTick && onTick(date, on ? 1 : -1);
+  };
+  const dayBlocks = (saved && saved.week && saved.week[selDay]) || [];
+  const kindColor = (k) => ({ study: theme.accent, class: theme.accent2, workout: theme.accent3, meal: theme.accent4 || theme.accent2 }[k] || theme.muted);
+  const isToday = selDay === todayKey();
+
+  return (
+    <Card theme={theme}>
+      <SectionTitle theme={theme} icon={CalendarClock} right={<GhostBtn theme={theme} onClick={() => setOpen(!open)} style={{ padding: "4px 10px", fontSize: 11 }}>{open ? "Close" : saved ? "Rebuild" : "Build"}</GhostBtn>}>Timetable</SectionTitle>
+      {open && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 12 }}>
+          <div style={{ display: "flex", gap: 8 }}>
+            <div style={{ flex: 1 }}><Label theme={theme}>Wake up</Label><input style={inputStyle} type="time" value={wake} onChange={(e) => setWake(e.target.value)} /></div>
+            <div style={{ flex: 1 }}><Label theme={theme}>Bedtime</Label><input style={inputStyle} type="time" value={sleep} onChange={(e) => setSleep(e.target.value)} /></div>
+          </div>
+          <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, cursor: "pointer" }}>
+            <input type="checkbox" checked={hasClass} onChange={(e) => setHasClass(e.target.checked)} /> I have school / college / work hours
+          </label>
+          {hasClass && (
+            <div style={{ display: "flex", gap: 8 }}>
+              <div style={{ flex: 1 }}><Label theme={theme}>From</Label><input style={inputStyle} type="time" value={classFrom} onChange={(e) => setClassFrom(e.target.value)} /></div>
+              <div style={{ flex: 1 }}><Label theme={theme}>To</Label><input style={inputStyle} type="time" value={classTo} onChange={(e) => setClassTo(e.target.value)} /></div>
+              <div style={{ flex: 1 }}><Label theme={theme}>Days</Label>
+                <select style={inputStyle} value={classDays} onChange={(e) => setClassDays(e.target.value)}>{["Mon-Fri", "Mon-Sat", "Mon-Thu"].map((o) => <option key={o}>{o}</option>)}</select></div>
+            </div>
+          )}
+          <input style={inputStyle} placeholder="Subjects, comma separated" value={subjects} onChange={(e) => setSubjects(e.target.value)} />
+          <input style={inputStyle} placeholder="Exam or goal (optional)" value={goalText} onChange={(e) => setGoalText(e.target.value)} />
+          <div style={{ display: "flex", gap: 8 }}>
+            <div style={{ flex: 1 }}><Label theme={theme}>Self-study / day</Label>
+              <select style={inputStyle} value={studyHours} onChange={(e) => setStudyHours(Number(e.target.value))}>{[1, 2, 3, 4, 5, 6].map((o) => <option key={o} value={o}>{o} hr</option>)}</select></div>
+            <div style={{ flex: 1 }}><Label theme={theme}>Workout time</Label>
+              <select style={inputStyle} value={workoutTime} onChange={(e) => setWorkoutTime(e.target.value)}>{["Morning", "Evening", "No workout"].map((o) => <option key={o}>{o}</option>)}</select></div>
+          </div>
+          <PrimaryBtn theme={theme} disabled={busy} onClick={generate}>{busy ? "Building…" : "Build my timetable"}</PrimaryBtn>
+          <ErrorText>{error}</ErrorText>
+        </div>
+      )}
+      {saved && saved.week ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <div style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 2 }}>
+            {DAY_KEYS.map((d) => <Pill key={d} theme={theme} active={selDay === d} onClick={() => setSelDay(d)} style={{ padding: "6px 12px", fontSize: 12 }}>{d}{d === todayKey() ? " •" : ""}</Pill>)}
+          </div>
+          {dayBlocks.length === 0 && <div style={{ fontSize: 13, color: theme.muted }}>Nothing scheduled.</div>}
+          {dayBlocks.map((b, i) => {
+            const tickable = isToday && TICK_KINDS.includes(b.kind); const on = done.includes(key(b));
+            return (
+              <div key={i} onClick={tickable ? () => toggle(b) : undefined} style={{ display: "flex", gap: 10, alignItems: "center", padding: "7px 10px", borderRadius: 10, background: theme.surface2, cursor: tickable ? "pointer" : "default", opacity: on ? 0.6 : 1 }}>
+                {tickable
+                  ? <span style={{ width: 18, height: 18, borderRadius: 5, border: `1.5px solid ${on ? theme.accent : theme.border}`, background: on ? theme.accent : "transparent", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{on && <Check size={12} color="#fff" />}</span>
+                  : <span style={{ width: 8, height: 8, borderRadius: "50%", background: kindColor(b.kind), flexShrink: 0, margin: "0 5px" }} />}
+                <span style={{ fontSize: 11, color: theme.muted, width: 86, flexShrink: 0 }}>{b.start}–{b.end}</span>
+                <span style={{ fontSize: 13, textDecoration: on ? "line-through" : "none" }}>{b.title}</span>
+              </div>
+            );
+          })}
+        </div>
+      ) : !open && <div style={{ fontSize: 13, color: theme.muted }}>No timetable yet.</div>}
+    </Card>
+  );
+}
+
 /* ======================= AI inside the Train tab ======================= */
-export function WorkoutAI({ theme, ctx, plan, savePlan, addTasks, exerciseName }) {
+export function WorkoutAI({ theme, ctx, plan, savePlan, exerciseName }) {
   return (
     <>
-      <PlanBuilder theme={theme} ctx={ctx} savePlan={savePlan} />
-      <TimetableBuilder theme={theme} ctx={ctx} plan={plan} addTasks={addTasks} />
+      <AiWeekPlanner theme={theme} ctx={ctx} plan={plan} savePlan={savePlan} />
       <WorkoutCoach theme={theme} defaultExercise={exerciseName} />
     </>
   );
 }
 
-export function AiTab({ theme, ctx, plan, savePlan, addTasks }) {
+/* ======================= Health tab (watch data) ======================= */
+export function HealthTab({ theme }) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingTop: 4 }}>
+      <HealthSync theme={theme} />
+    </div>
+  );
+}
+
+export function AiTab({ theme, ctx }) {
   const [subject, setSubject] = useState("");
   const inputStyle = inputStyleBase(theme);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingTop: 4 }}>
-      <HealthSync theme={theme} />
-
       <Card theme={theme}>
         <SectionTitle theme={theme} icon={Sparkles}>AI coach</SectionTitle>
         <ChatThread theme={theme} task="chat" context={ctx.snapshot}
-          placeholder="Ask your coach anything…" emptyHint="Your coach can see today's meals, water, workout, habits and goals."
+          placeholder="Ask your coach anything…"
           quick={["Review my day", "What should I eat next?", "I'm low on energy", "Plan my evening"]} />
       </Card>
-
-      <PlanBuilder theme={theme} ctx={ctx} savePlan={savePlan} />
-      <TimetableBuilder theme={theme} ctx={ctx} plan={plan} addTasks={addTasks} />
 
       <Card theme={theme}>
         <SectionTitle theme={theme} icon={GraduationCap}>Study doubts</SectionTitle>
         <input style={{ ...inputStyle, marginBottom: 10 }} placeholder="Subject (optional) e.g. Chemistry" value={subject} onChange={(e) => setSubject(e.target.value)} />
         <DoubtSolver theme={theme} subject={subject} />
       </Card>
-
-      <div style={{ fontSize: 11, color: theme.muted, textAlign: "center", padding: "0 8px" }}>
-        Meal scanning is in the Fuel tab, exercise scanning in Train, and camera focus checks in Focus.
-      </div>
     </div>
   );
 }
