@@ -433,13 +433,13 @@ export default function App() {
 
       <div style={{ display: "flex", alignItems: "stretch" }}>
         {/* Left sidebar nav */}
-        <div style={{ width: 76, flexShrink: 0, background: theme.surface, borderRight: `1px solid ${theme.border}`, display: "flex", flexDirection: "column", alignItems: "center", gap: 4, padding: "16px 6px", position: "sticky", top: 0, alignSelf: "flex-start", minHeight: 600 }}>
+        <div style={{ width: 76, flexShrink: 0, background: theme.surface, borderRight: `1px solid ${theme.border}`, display: "flex", flexDirection: "column", alignItems: "center", gap: 4, padding: "16px 6px", position: "sticky", top: 0, alignSelf: "flex-start", minHeight: 600, maxHeight: "100vh", overflowY: "auto" }}>
           {NAV_ITEMS.map(item => {
             const Icon = item.icon; const active = tab === item.key;
             return (
               <button key={item.key} onClick={() => setTab(item.key)} style={{
                 width: "100%", background: active ? theme.surface2 : "transparent", border: "none", borderRadius: 10,
-                display: "flex", flexDirection: "column", alignItems: "center", gap: 3, padding: "9px 2px", cursor: "pointer",
+                display: "flex", flexDirection: "column", alignItems: "center", gap: 3, padding: "7px 2px", cursor: "pointer", flexShrink: 0,
                 color: active ? theme.accent : theme.muted,
               }}>
                 <Icon size={18} />
@@ -716,19 +716,12 @@ function FuelTab({ theme, meals, addMeal, addMeals, deleteMeal, caloriesToday, c
       </Card>
 
       <Card theme={theme}>
-        <SectionTitle theme={theme} icon={Utensils} right={
-          <div style={{ display: "flex", gap: 6 }}>
-            <Pill theme={theme} active={mealMode === "presets"} onClick={() => setMealMode(mealMode === "presets" ? null : "presets")} style={{ padding: "5px 10px", fontSize: 11 }}>South Indian menu</Pill>
-            <Pill theme={theme} active={mealMode === "manual"} onClick={() => setMealMode(mealMode === "manual" ? null : "manual")} style={{ padding: "5px 10px", fontSize: 11 }}>Manual</Pill>
-          </div>
-        }>Meals</SectionTitle>
+        <SectionTitle theme={theme} icon={Utensils}>Meals</SectionTitle>
 
         <button onClick={() => setMealMode(mealMode === "scan" ? null : "scan")} style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "8px", marginBottom: 10, borderRadius: 10, border: `1px solid ${mealMode === "scan" ? theme.accent : theme.border}`, background: mealMode === "scan" ? theme.accent : "transparent", color: mealMode === "scan" ? "#fff" : theme.text, fontSize: 12, fontWeight: 600, cursor: "pointer" }}><Camera size={14} /> Scan meal with AI camera</button>
         <button onClick={() => setMealMode(mealMode === "browse" ? null : "browse")} style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "8px", marginBottom: 10, borderRadius: 10, border: `1px solid ${mealMode === "browse" ? theme.accent : theme.border}`, background: mealMode === "browse" ? theme.accent : "transparent", color: mealMode === "browse" ? "#fff" : theme.text, fontSize: 12, fontWeight: 600, cursor: "pointer" }}>All cuisines menu + AI search</button>
         {mealMode === "browse" && <FoodBrowser theme={theme} onAdd={(m) => addMeal(m)} />}
         {mealMode === "scan" && <ScanMeal theme={theme} onAdd={(list) => { addMeals(list); setMealMode(null); }} />}
-        {mealMode === "presets" && <PresetMealPicker theme={theme} onAdd={(m) => addMeal(m)} />}
-        {mealMode === "manual" && <QuickAddMeal theme={theme} onAdd={(m) => { addMeal(m); setMealMode(null); }} alwaysOpen />}
 
         <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: mealMode ? 14 : 0 }}>
           {meals.map(m => (
@@ -744,7 +737,6 @@ function FuelTab({ theme, meals, addMeal, addMeals, deleteMeal, caloriesToday, c
             </div>
           ))}
         </div>
-        {!mealMode && <QuickAddMeal theme={theme} onAdd={addMeal} />}
       </Card>
     </div>
   );
