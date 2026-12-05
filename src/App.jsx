@@ -5,12 +5,29 @@ import {
   RotateCcw, ChevronRight, CheckSquare, Square, Minus, Bell, Sparkles, Camera, Watch,
 } from "lucide-react";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from "recharts";
+import { TimeInput, fmt12 } from "./ui";
+import MusicPlayer from "./Music";
 
 const THEMES = {
   forge: { label: "Forge", bg: "#15171C", surface: "#1E2128", surface2: "#262A33", text: "#EDEFF3", muted: "#8A8F9C", accent: "#FF6B35", accent2: "#4CC9F0", accent3: "#FFD23F", accent4: "#B18CFF", border: "#2E323C", radius: "16px", pill: "999px" },
   vibrant: { label: "Vibrant", bg: "#FFF6F0", surface: "#FFFFFF", surface2: "#FFEDE3", text: "#2B1B12", muted: "#9C7B68", accent: "#FF4D6D", accent2: "#FFA630", accent3: "#6C5CE7", accent4: "#2FBF71", border: "#FFE1D0", radius: "16px", pill: "999px" },
   sage: { label: "Sage", bg: "#F2F7F4", surface: "#FFFFFF", surface2: "#E7F0EA", text: "#26362E", muted: "#7C9186", accent: "#5FA98A", accent2: "#7CA8D9", accent3: "#E0A458", accent4: "#C97CA0", border: "#DCEAE1", radius: "16px", pill: "999px" },
   mono: { label: "Mono", bg: "#FFFFFF", surface: "#FAFAFA", surface2: "#F0F0F0", text: "#111111", muted: "#767676", accent: "#111111", accent2: "#555555", accent3: "#999999", accent4: "#333333", border: "#DDDDDD", radius: "2px", pill: "2px" },
+  midnight: { label: "Midnight", bg: "#0B1020", surface: "#141B30", surface2: "#1C2540", text: "#EDEFF3", muted: "#8A8F9C", accent: "#5B8CFF", accent2: "#22D3EE", accent3: "#F5C542", accent4: "#C084FC", border: "#243053", radius: "16px", pill: "999px" },
+  ocean: { label: "Ocean", bg: "#071A1F", surface: "#0E2A31", surface2: "#14383F", text: "#E6F7F8", muted: "#7FA7AD", accent: "#14B8A6", accent2: "#38BDF8", accent3: "#FBBF24", accent4: "#A78BFA", border: "#1B4750", radius: "16px", pill: "999px" },
+  sunset: { label: "Sunset", bg: "#1C1117", surface: "#2A1A22", surface2: "#36212B", text: "#FFF0F0", muted: "#B58E96", accent: "#FF5E6C", accent2: "#FF9A3C", accent3: "#FFD166", accent4: "#C77DFF", border: "#4A2C38", radius: "16px", pill: "999px" },
+  forest: { label: "Forest", bg: "#0F1A14", surface: "#172A20", surface2: "#1F3629", text: "#E8F5EC", muted: "#86A894", accent: "#4ADE80", accent2: "#2DD4BF", accent3: "#FACC15", accent4: "#F472B6", border: "#264636", radius: "16px", pill: "999px" },
+  neon: { label: "Neon", bg: "#0D0D12", surface: "#16161F", surface2: "#20202C", text: "#F4F4FF", muted: "#8D8DA6", accent: "#00F5A0", accent2: "#00D9F5", accent3: "#FF2E93", accent4: "#FFE600", border: "#2B2B3A", radius: "16px", pill: "999px" },
+  rose: { label: "Rose", bg: "#1B1015", surface: "#2A1821", surface2: "#37202B", text: "#FFEFF5", muted: "#B88CA0", accent: "#F472B6", accent2: "#FB7185", accent3: "#FDBA74", accent4: "#C084FC", border: "#4A2A3A", radius: "16px", pill: "999px" },
+  violet: { label: "Violet", bg: "#14101F", surface: "#1E1830", surface2: "#292142", text: "#F1EDFF", muted: "#9A8FBF", accent: "#8B5CF6", accent2: "#38BDF8", accent3: "#F472B6", accent4: "#FACC15", border: "#352B55", radius: "16px", pill: "999px" },
+  gold: { label: "Gold", bg: "#16130C", surface: "#221E12", surface2: "#2E281A", text: "#FFF7E0", muted: "#B0A27A", accent: "#F5B301", accent2: "#FB923C", accent3: "#FDE047", accent4: "#34D399", border: "#3E3720", radius: "16px", pill: "999px" },
+  crimson: { label: "Crimson", bg: "#170C0E", surface: "#241316", surface2: "#311A1F", text: "#FFEDEE", muted: "#B58A8F", accent: "#EF4444", accent2: "#F97316", accent3: "#FACC15", accent4: "#EC4899", border: "#40232A", radius: "16px", pill: "999px" },
+  sky: { label: "Sky", bg: "#F0F7FF", surface: "#FFFFFF", surface2: "#E3F0FF", text: "#10243E", muted: "#6482A4", accent: "#2563EB", accent2: "#0EA5E9", accent3: "#F59E0B", accent4: "#8B5CF6", border: "#D5E6FA", radius: "16px", pill: "999px" },
+  mint: { label: "Mint", bg: "#F0FBF7", surface: "#FFFFFF", surface2: "#DFF5EC", text: "#0F2F25", muted: "#5F8F7D", accent: "#10B981", accent2: "#06B6D4", accent3: "#F59E0B", accent4: "#EC4899", border: "#CFEDE0", radius: "16px", pill: "999px" },
+  lavender: { label: "Lavender", bg: "#F6F3FF", surface: "#FFFFFF", surface2: "#ECE6FF", text: "#241B3D", muted: "#8272AE", accent: "#8B5CF6", accent2: "#EC4899", accent3: "#F59E0B", accent4: "#14B8A6", border: "#E0D7FA", radius: "16px", pill: "999px" },
+  peach: { label: "Peach", bg: "#FFF4EC", surface: "#FFFFFF", surface2: "#FFE6D5", text: "#3A2013", muted: "#A87A60", accent: "#FB7A3C", accent2: "#F43F5E", accent3: "#EAB308", accent4: "#8B5CF6", border: "#FBD9C3", radius: "16px", pill: "999px" },
+  sand: { label: "Sand", bg: "#FAF6EE", surface: "#FFFFFF", surface2: "#F2EAD9", text: "#3A2E1B", muted: "#9C8A68", accent: "#C27C2C", accent2: "#B45309", accent3: "#65A30D", accent4: "#7C3AED", border: "#E8DCC3", radius: "16px", pill: "999px" },
+  candy: { label: "Candy", bg: "#FFF0F6", surface: "#FFFFFF", surface2: "#FFE0EE", text: "#3B1027", muted: "#B0708F", accent: "#EC4899", accent2: "#8B5CF6", accent3: "#06B6D4", accent4: "#F59E0B", border: "#FBCFE3", radius: "16px", pill: "999px" },
 };
 
 const DAY_KEYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -163,6 +180,7 @@ const inputStyleBase = (theme) => ({ padding: "8px 10px", borderRadius: 8, borde
 
 export default function App() {
   const [themeKey, setThemeKey] = useState("forge");
+  const [customAccent, setCustomAccent] = useState("");
   const [waterGoal, setWaterGoal] = useState(3000);
   const [calorieGoal, setCalorieGoal] = useState(2200);
   const [hiddenTabs, setHiddenTabs] = useState([]);
@@ -200,13 +218,13 @@ export default function App() {
   const [profile, setProfile] = useState(null);
   const [showProfileModal, setShowProfileModal] = useState(false);
 
-  const theme = THEMES[themeKey];
+  const theme = useMemo(() => ({ ...(THEMES[themeKey] || THEMES.forge), ...(customAccent ? { accent: customAccent } : {}) }), [themeKey, customAccent]);
 
   useEffect(() => {
     (async () => {
       const settings = await loadJSON("settings", null);
       if (settings) {
-        setThemeKey(settings.theme || "forge"); setWaterGoal(settings.waterGoal || 3000); setCalorieGoal(settings.calorieGoal || 2200);
+        setThemeKey(THEMES[settings.theme] ? settings.theme : "forge"); setCustomAccent(settings.customAccent || ""); setWaterGoal(settings.waterGoal || 3000); setCalorieGoal(settings.calorieGoal || 2200);
         setHiddenTabs(Array.isArray(settings.hiddenTabs) ? settings.hiddenTabs : []); setParentEmail(settings.parentEmail || "");
       }
       const [p, wl, m, w, hb, hl, g, tk, nt, md, fl, pr] = await Promise.all([
@@ -234,8 +252,9 @@ export default function App() {
 
   const saveProfile = (next) => { setProfile(next); saveJSON("profile", next); setShowProfileModal(false); };
 
-  const persistSettings = useCallback((next) => saveJSON("settings", { theme: themeKey, waterGoal, calorieGoal, hiddenTabs, parentEmail, ...next }), [themeKey, waterGoal, calorieGoal, hiddenTabs, parentEmail]);
+  const persistSettings = useCallback((next) => saveJSON("settings", { theme: themeKey, customAccent, waterGoal, calorieGoal, hiddenTabs, parentEmail, ...next }), [themeKey, customAccent, waterGoal, calorieGoal, hiddenTabs, parentEmail]);
   const changeTheme = (k) => { setThemeKey(k); persistSettings({ theme: k }); };
+  const changeAccent = (v) => { setCustomAccent(v); persistSettings({ customAccent: v }); };
   const changeWaterGoal = (v) => { setWaterGoal(v); persistSettings({ waterGoal: v }); };
   const changeCalorieGoal = (v) => { setCalorieGoal(v); persistSettings({ calorieGoal: v }); };
   const toggleTabVisibility = (key) => {
@@ -489,8 +508,10 @@ export default function App() {
         </div>
       </div>
 
+      <MusicPlayer theme={theme} />
+
       {showSettings && (
-        <SettingsPanel theme={theme} themeKey={themeKey} changeTheme={changeTheme} waterGoal={waterGoal} changeWaterGoal={changeWaterGoal}
+        <SettingsPanel theme={theme} themeKey={themeKey} changeTheme={changeTheme} customAccent={customAccent} changeAccent={changeAccent} waterGoal={waterGoal} changeWaterGoal={changeWaterGoal}
           calorieGoal={calorieGoal} changeCalorieGoal={changeCalorieGoal} profile={profile} onEditProfile={() => setShowProfileModal(true)}
           hiddenTabs={hiddenTabs} toggleTabVisibility={toggleTabVisibility}
           parentEmail={parentEmail} changeParentEmail={changeParentEmail}
@@ -583,6 +604,7 @@ function TodayTab({ theme, todaysPlan, workoutLog, toggleExercise, workoutPct, w
         <span><span style={{ color: theme.accent }}>●</span> Workout</span><span><span style={{ color: theme.accent2 }}>●</span> Water</span><span><span style={{ color: theme.accent3 }}>●</span> Meals</span><span><span style={{ color: theme.accent4 || theme.accent2 }}>●</span> Habits</span>
       </div>
 
+      <style>{`@keyframes ftShift{0%{background-position:0% 50%}100%{background-position:300% 50%}} .ft-goal{background-size:300% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;animation:ftShift 7s linear infinite}`}</style>
       <MotivationLine theme={theme} />
 
       <WarningsBanner theme={theme} warnings={warnings} />
@@ -594,7 +616,7 @@ function TodayTab({ theme, todaysPlan, workoutLog, toggleExercise, workoutPct, w
             const pct = au ? au.pct : (g.target ? Math.min(1, g.current / g.target) : 0);
             return (
               <div key={g.id} onClick={() => goToTab("goals")} style={{ background: theme.surface, border: `1px solid ${theme.border}`, borderRadius: theme.radius, padding: "18px 16px 14px", cursor: "pointer" }}>
-                <div style={{ fontSize: 30, fontWeight: 900, lineHeight: 1.15, wordBreak: "break-word", letterSpacing: -0.5 }}>{g.title}</div>
+                <div className="ft-goal" style={{ fontSize: 30, fontWeight: 900, lineHeight: 1.15, wordBreak: "break-word", letterSpacing: -0.5, backgroundImage: `linear-gradient(90deg, ${theme.accent}, ${theme.accent2}, ${theme.accent3}, ${theme.accent4 || theme.accent}, ${theme.accent})` }}>{g.title}</div>
                 <div style={{ fontSize: 15, fontWeight: 600, color: theme.muted, margin: "6px 0 12px" }}>
                   {au ? (au.over ? "Date passed" : au.daysLeft === 0 ? "Today!" : `${au.daysLeft} day${au.daysLeft === 1 ? "" : "s"} left`) : `${g.current}/${g.target} ${g.unit || ""}`}
                 </div>
@@ -840,18 +862,20 @@ function QuickAddMeal({ theme, onAdd, alwaysOpen }) {
 
 function ReminderControl({ theme, value, onChange }) {
   const [editing, setEditing] = useState(false);
-  if (value) {
+  if (editing) {
     return (
       <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-        <span onClick={() => setEditing(true)} style={{ display: "flex", alignItems: "center", gap: 3, fontSize: 11, fontWeight: 700, color: theme.accent, background: theme.surface2, padding: "3px 8px", borderRadius: 999, cursor: "pointer" }}><Bell size={11} /> {value}</span>
-        <IconBtn theme={theme} danger onClick={() => onChange(null)}><X size={12} /></IconBtn>
+        <TimeInput theme={theme} value={value || ""} onChange={onChange} autoFocus />
+        <IconBtn theme={theme} onClick={() => setEditing(false)}><Check size={12} /></IconBtn>
       </div>
     );
   }
-  if (editing) {
+  if (value) {
     return (
-      <input type="time" autoFocus style={{ ...inputStyleBase(theme), width: 90, padding: "4px 6px", fontSize: 12 }}
-        onChange={e => { onChange(e.target.value); setEditing(false); }} onBlur={() => setEditing(false)} />
+      <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+        <span onClick={() => setEditing(true)} style={{ display: "flex", alignItems: "center", gap: 3, fontSize: 11, fontWeight: 700, color: theme.accent, background: theme.surface2, padding: "3px 8px", borderRadius: 999, cursor: "pointer" }}><Bell size={11} /> {fmt12(value)}</span>
+        <IconBtn theme={theme} danger onClick={() => onChange(null)}><X size={12} /></IconBtn>
+      </div>
     );
   }
   return (
@@ -1158,7 +1182,7 @@ function StatsTab({ theme, statsRange, setStatsRange, statsData, streak, calorie
 }
 
 /* ---------- SETTINGS ---------- */
-function SettingsPanel({ theme, themeKey, changeTheme, waterGoal, changeWaterGoal, calorieGoal, changeCalorieGoal, hiddenTabs, toggleTabVisibility, parentEmail, changeParentEmail, notifPermission, enablePushNotifications, onClose }) {
+function SettingsPanel({ theme, themeKey, changeTheme, customAccent, changeAccent, waterGoal, changeWaterGoal, calorieGoal, changeCalorieGoal, hiddenTabs, toggleTabVisibility, parentEmail, changeParentEmail, notifPermission, enablePushNotifications, onClose }) {
   const inputStyle = inputStyleBase(theme);
   const [emailDraft, setEmailDraft] = useState(parentEmail || "");
   const [savedMsg, setSavedMsg] = useState("");
@@ -1170,17 +1194,22 @@ function SettingsPanel({ theme, themeKey, changeTheme, waterGoal, changeWaterGoa
           <IconBtn theme={theme} onClick={onClose}><X size={16} /></IconBtn>
         </div>
         <div style={{ fontSize: 12, fontWeight: 700, color: theme.muted, textTransform: "uppercase", marginBottom: 8 }}>Color palette</div>
-        <div style={{ display: "flex", gap: 10, marginBottom: 18 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 8, marginBottom: 12 }}>
           {Object.entries(THEMES).map(([key, t]) => (
-            <button key={key} onClick={() => changeTheme(key)} style={{ flex: 1, borderRadius: 12, border: `2px solid ${themeKey === key ? t.accent : "transparent"}`, padding: 4, background: t.surface, cursor: "pointer" }}>
-              <div style={{ display: "flex", gap: 3, justifyContent: "center", marginBottom: 6 }}>
-                <div style={{ width: 12, height: 12, borderRadius: "50%", background: t.accent }} />
-                <div style={{ width: 12, height: 12, borderRadius: "50%", background: t.accent2 }} />
-                <div style={{ width: 12, height: 12, borderRadius: "50%", background: t.accent3 }} />
+            <button key={key} onClick={() => changeTheme(key)} style={{ borderRadius: 12, border: `2px solid ${themeKey === key ? theme.accent : theme.border}`, padding: 4, background: t.bg, cursor: "pointer" }}>
+              <div style={{ display: "flex", gap: 3, justifyContent: "center", marginBottom: 5, background: t.surface, borderRadius: 8, padding: "6px 0" }}>
+                <div style={{ width: 11, height: 11, borderRadius: "50%", background: t.accent }} />
+                <div style={{ width: 11, height: 11, borderRadius: "50%", background: t.accent2 }} />
+                <div style={{ width: 11, height: 11, borderRadius: "50%", background: t.accent3 }} />
               </div>
-              <div style={{ fontSize: 11, color: t.text, fontWeight: 600 }}>{t.label}</div>
+              <div style={{ fontSize: 10, color: t.text, fontWeight: 700 }}>{t.label}</div>
             </button>
           ))}
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 18 }}>
+          <div style={{ fontSize: 12, fontWeight: 700, color: theme.muted }}>Your own colour</div>
+          <input type="color" value={customAccent || theme.accent} onChange={e => changeAccent(e.target.value)} style={{ width: 44, height: 32, border: "none", background: "none", padding: 0, cursor: "pointer" }} />
+          {customAccent ? <button onClick={() => changeAccent("")} style={{ background: "none", border: `1px solid ${theme.border}`, color: theme.muted, borderRadius: 8, padding: "4px 10px", fontSize: 12, cursor: "pointer" }}>Reset</button> : null}
         </div>
         <div style={{ display: "flex", gap: 12, marginBottom: 18 }}>
           <div style={{ flex: 1 }}><div style={{ fontSize: 12, fontWeight: 700, color: theme.muted, marginBottom: 6 }}>Daily water goal (ml)</div><input style={inputStyle} type="number" value={waterGoal} onChange={e => changeWaterGoal(Number(e.target.value))} /></div>

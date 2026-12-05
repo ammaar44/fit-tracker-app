@@ -1,10 +1,11 @@
-Copy these 6 files into your fit-tracker-app folder, replacing old ones (keep exact names):
+Copy these 7 files into your fit-tracker-app folder, replacing old ones (keep exact names):
   api\ai.js
   src\App.jsx
   src\AiFeatures.jsx
   src\NotifySettings.jsx
   src\main.jsx
   src\ui.jsx
+  src\Music.jsx   (NEW file)
 Then in cmd inside that folder:
   git add -A
   git commit -m "Update"

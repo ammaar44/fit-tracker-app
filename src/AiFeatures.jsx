@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Camera, Sparkles, Eye, Send, Check, X, Plus, Dumbbell, CalendarClock, GraduationCap, Image as ImageIcon, Square as StopIcon, Play, Minus, Heart, Footprints, Watch, Search } from "lucide-react";
-import { Card, Pill, IconBtn, SectionTitle, inputStyleBase, dashedBtn, PrimaryBtn, GhostBtn, ErrorText, Label, Popup, InfoButton } from "./ui";
+import { Card, Pill, IconBtn, SectionTitle, inputStyleBase, dashedBtn, PrimaryBtn, GhostBtn, ErrorText, Label, Popup, InfoButton, TimeInput, fmt12, chime } from "./ui";
 import { callAI, fileToBase64, videoFrame, sigDiff } from "./lib/ai";
 import { loadJSON, saveJSON } from "./lib/storage";
 import { CUISINES, FOOD_DB, searchFoods } from "./foodDb";
@@ -485,12 +485,7 @@ function CameraConsent({ theme, onAllow, onClose }) {
 
 /* ======================= Smart focus (camera distraction detection) ======================= */
 function beep() {
-  try {
-    const C = window.AudioContext || window.webkitAudioContext;
-    const ctx = new C(); const o = ctx.createOscillator(); const g = ctx.createGain();
-    o.connect(g); g.connect(ctx.destination); o.frequency.value = 660; g.gain.value = 0.08;
-    o.start(); o.stop(ctx.currentTime + 0.25); setTimeout(() => ctx.close(), 500);
-  } catch (e) { /* audio not allowed */ }
+  chime(0.6);
   try { navigator.vibrate?.([200, 100, 200]); } catch (e) { /* not supported */ }
 }
 
@@ -901,8 +896,8 @@ export function HabitPlanner({ theme, ctx, habits, addHabits }) {
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ display: "flex", gap: 8 }}>
-            <div style={{ flex: 1 }}><Label theme={theme}>Wake up</Label><input type="time" style={inputStyle} value={wake} onChange={(e) => setWake(e.target.value)} /></div>
-            <div style={{ flex: 1 }}><Label theme={theme}>Sleep</Label><input type="time" style={inputStyle} value={sleep} onChange={(e) => setSleep(e.target.value)} /></div>
+            <div style={{ flex: 1 }}><Label theme={theme}>Wake up</Label><TimeInput theme={theme} value={wake} onChange={setWake} /></div>
+            <div style={{ flex: 1 }}><Label theme={theme}>Sleep</Label><TimeInput theme={theme} value={sleep} onChange={setSleep} /></div>
           </div>
           <QuestionSet theme={theme} questions={HABIT_QS} answers={answers} setAnswers={setAnswers} extra={goals} setExtra={setGoals} extraLabel="Anything else? e.g. exam in March, want to quit junk food" />
           <PrimaryBtn theme={theme} onClick={generate} disabled={busy}>{busy ? "Building…" : "Generate"}</PrimaryBtn>
@@ -910,7 +905,7 @@ export function HabitPlanner({ theme, ctx, habits, addHabits }) {
           {list.map((h) => (
             <div key={h.key} style={{ display: "flex", gap: 6, alignItems: "center", background: theme.surface2, borderRadius: 10, padding: 8 }}>
               <input style={{ ...inputStyle, flex: 1 }} value={h.name} onChange={(e) => setList(list.map((x) => x.key === h.key ? { ...x, name: e.target.value } : x))} />
-              <input type="time" style={{ ...inputStyle, width: 100 }} value={h.time} onChange={(e) => setList(list.map((x) => x.key === h.key ? { ...x, time: e.target.value } : x))} />
+              <TimeInput theme={theme} value={h.time} onChange={(v) => setList(list.map((x) => x.key === h.key ? { ...x, time: v } : x))} />
               <IconBtn theme={theme} danger onClick={() => setList(list.filter((x) => x.key !== h.key))}><X size={12} /></IconBtn>
             </div>
           ))}
@@ -1146,16 +1141,16 @@ export function TimetableCard({ theme, ctx, plan, onTick, onSaved }) {
       {open && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 12 }}>
           <div style={{ display: "flex", gap: 8 }}>
-            <div style={{ flex: 1 }}><Label theme={theme}>Wake up</Label><input style={inputStyle} type="time" value={wake} onChange={(e) => setWake(e.target.value)} /></div>
-            <div style={{ flex: 1 }}><Label theme={theme}>Bedtime</Label><input style={inputStyle} type="time" value={sleep} onChange={(e) => setSleep(e.target.value)} /></div>
+            <div style={{ flex: 1 }}><Label theme={theme}>Wake up</Label><TimeInput theme={theme} value={wake} onChange={setWake} /></div>
+            <div style={{ flex: 1 }}><Label theme={theme}>Bedtime</Label><TimeInput theme={theme} value={sleep} onChange={setSleep} /></div>
           </div>
           <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, cursor: "pointer" }}>
             <input type="checkbox" checked={hasClass} onChange={(e) => setHasClass(e.target.checked)} /> I have school / college / work hours
           </label>
           {hasClass && (
             <div style={{ display: "flex", gap: 8 }}>
-              <div style={{ flex: 1 }}><Label theme={theme}>From</Label><input style={inputStyle} type="time" value={classFrom} onChange={(e) => setClassFrom(e.target.value)} /></div>
-              <div style={{ flex: 1 }}><Label theme={theme}>To</Label><input style={inputStyle} type="time" value={classTo} onChange={(e) => setClassTo(e.target.value)} /></div>
+              <div style={{ flex: 1 }}><Label theme={theme}>From</Label><TimeInput theme={theme} value={classFrom} onChange={setClassFrom} /></div>
+              <div style={{ flex: 1 }}><Label theme={theme}>To</Label><TimeInput theme={theme} value={classTo} onChange={setClassTo} /></div>
               <div style={{ flex: 1 }}><Label theme={theme}>Days</Label>
                 <select style={inputStyle} value={classDays} onChange={(e) => setClassDays(e.target.value)}>{["Mon-Fri", "Mon-Sat", "Mon-Thu"].map((o) => <option key={o}>{o}</option>)}</select></div>
             </div>
@@ -1186,7 +1181,7 @@ export function TimetableCard({ theme, ctx, plan, onTick, onSaved }) {
                 {tickable
                   ? <span style={{ width: 18, height: 18, borderRadius: 5, border: `1.5px solid ${on ? theme.accent : theme.border}`, background: on ? theme.accent : "transparent", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{on && <Check size={12} color="#fff" />}</span>
                   : <span style={{ width: 8, height: 8, borderRadius: "50%", background: kindColor(b.kind), flexShrink: 0, margin: "0 5px" }} />}
-                <span style={{ fontSize: 11, color: theme.muted, width: 86, flexShrink: 0 }}>{b.start}–{b.end}</span>
+                <span style={{ fontSize: 11, color: theme.muted, width: 128, flexShrink: 0 }}>{fmt12(b.start)} – {fmt12(b.end)}</span>
                 <span style={{ fontSize: 13, textDecoration: on ? "line-through" : "none" }}>{b.title}</span>
               </div>
             );

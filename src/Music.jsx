@@ -1,0 +1,157 @@
+import React, { useState, useRef, useEffect } from "react";
+import { Music, Pause, Play, SkipForward, X } from "lucide-react";
+
+// Relaxing, instrumental-free "humming" pads and nature sounds, generated live in the browser.
+// No lyrics, no instruments, no recordings, no downloads. Each track is different (random each time),
+// and when one ends the next different track starts automatically (never a loop of the same one).
+
+const SCALES = {
+  calm: [0, 2, 4, 7, 9],        // major pentatonic
+  soft: [0, 3, 5, 7, 10],       // minor pentatonic
+  dawn: [0, 2, 4, 6, 7, 9, 11], // lydian
+  deep: [0, 2, 3, 5, 7, 9, 10], // dorian
+};
+export const TRACKS = [
+  { name: "Morning Hum", root: 50, scale: "calm", nature: "none", len: 200 },
+  { name: "Rain & Hum", root: 47, scale: "soft", nature: "rain", len: 220 },
+  { name: "Ocean Calm", root: 45, scale: "dawn", nature: "ocean", len: 220 },
+  { name: "Quiet Wind", root: 52, scale: "deep", nature: "wind", len: 200 },
+  { name: "Still Water", root: 48, scale: "calm", nature: "ocean", len: 240 },
+  { name: "Night Hum", root: 43, scale: "soft", nature: "none", len: 220 },
+  { name: "Rain Only", root: 0, scale: "calm", nature: "rain", len: 240, natureOnly: true },
+  { name: "Ocean Only", root: 0, scale: "calm", nature: "ocean", len: 240, natureOnly: true },
+  { name: "Forest Wind", root: 0, scale: "calm", nature: "wind", len: 240, natureOnly: true },
+];
+const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
+
+function makeNoise(ctx, secs = 4) {
+  const buf = ctx.createBuffer(2, ctx.sampleRate * secs, ctx.sampleRate);
+  for (let c = 0; c < 2; c++) { const d = buf.getChannelData(c); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
+  return buf;
+}
+function makeReverb(ctx, secs = 3.5) {
+  const len = ctx.sampleRate * secs; const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+  for (let c = 0; c < 2; c++) { const d = buf.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.6); }
+  const cv = ctx.createConvolver(); cv.buffer = buf; return cv;
+}
+
+// Builds one track and returns { stop(), done: Promise-like via onEnd }
+export function buildTrack(ctx, out, track, onEnd) {
+  const nodes = []; const t0 = ctx.currentTime + 0.1; const end = t0 + track.len;
+  const bus = ctx.createGain(); bus.gain.setValueAtTime(0.0001, t0); bus.gain.linearRampToValueAtTime(1, t0 + 4);
+  bus.gain.setValueAtTime(1, end - 6); bus.gain.linearRampToValueAtTime(0.0001, end);
+  bus.connect(out); nodes.push(bus);
+
+  if (!track.natureOnly) {
+    const dry = ctx.createGain(); dry.gain.value = 0.7; dry.connect(bus);
+    const rev = makeReverb(ctx); const wet = ctx.createGain(); wet.gain.value = 0.9; rev.connect(wet); wet.connect(bus);
+    const sc = SCALES[track.scale]; let deg = Math.floor(Math.random() * sc.length);
+    const noteMidi = (d, oct) => track.root + 12 * (oct + Math.floor(d / sc.length)) + sc[((d % sc.length) + sc.length) % sc.length];
+    let lastOsc = null;
+    for (let t = t0 + 1; t < end - 8; t += 8) {
+      deg = (deg + [-2, -1, 1, 2, 3, -3][Math.floor(Math.random() * 6)] + sc.length * 4) % (sc.length * 2);
+      [[deg, 0], [deg + 2, 0], [deg + 4, 0], [deg, 1]].forEach(([d, oct], vi) => {
+        const f = mtof(noteMidi(d, oct) + 12);
+        const g = ctx.createGain(); const dur = 11;
+        g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vi === 3 ? 0.4 : 0.7, t + 3.5); g.gain.setValueAtTime(vi === 3 ? 0.4 : 0.7, t + dur - 4); g.gain.linearRampToValueAtTime(0.0001, t + dur);
+        // vowel-like formant filters make the pad sound like a soft "mmm / ooo" hum
+        [[350, 5, 1], [800, 6, 0.45], [2400, 8, 0.1]].forEach(([ff, q, fg]) => {
+          const bp = ctx.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = ff; bp.Q.value = q;
+          const fgn = ctx.createGain(); fgn.gain.value = fg; bp.connect(fgn); fgn.connect(g); nodes.push(bp, fgn);
+          [-7, 0, 7].forEach((det) => {
+            const o = ctx.createOscillator(); o.type = "sawtooth"; o.frequency.value = f; o.detune.value = det;
+            const v = ctx.createOscillator(); const vg = ctx.createGain(); v.frequency.value = 4.6 + Math.random() * 1.2; vg.gain.value = f * 0.0045; v.connect(vg); vg.connect(o.frequency);
+            const og = ctx.createGain(); og.gain.value = 0.33; o.connect(og); og.connect(bp);
+            o.start(t); v.start(t); o.stop(t + dur + 0.1); v.stop(t + dur + 0.1); nodes.push(o, v, vg, og);
+            if (vi === 0 && det === 0 && ff === 350) lastOsc = o;
+          });
+        });
+        const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 1400;
+        g.connect(lp); lp.connect(dry); lp.connect(rev); nodes.push(g, lp);
+      });
+    }
+  }
+
+  if (track.nature !== "none") {
+    const src = ctx.createBufferSource(); src.buffer = makeNoise(ctx); src.loop = true;
+    const f1 = ctx.createBiquadFilter(); const ng = ctx.createGain(); let lfo = null;
+    if (track.nature === "rain") { f1.type = "bandpass"; f1.frequency.value = 3200; f1.Q.value = 0.5; ng.gain.value = track.natureOnly ? 0.35 : 0.16; }
+    else if (track.nature === "ocean") { f1.type = "lowpass"; f1.frequency.value = 700; ng.gain.value = track.natureOnly ? 0.5 : 0.2; lfo = [0.09, track.natureOnly ? 0.22 : 0.12]; }
+    else { f1.type = "bandpass"; f1.frequency.value = 450; f1.Q.value = 0.7; ng.gain.value = track.natureOnly ? 0.5 : 0.12; lfo = [0.06, track.natureOnly ? 0.3 : 0.08]; }
+    if (lfo) { const l = ctx.createOscillator(); const lg = ctx.createGain(); l.frequency.value = lfo[0]; lg.gain.value = lfo[1]; l.connect(lg); lg.connect(ng.gain); l.start(t0); l.stop(end + 1); nodes.push(l, lg); }
+    src.connect(f1); f1.connect(ng); ng.connect(bus); src.start(t0); src.stop(end + 0.5); nodes.push(src, f1, ng);
+    src.onended = () => onEnd && onEnd();
+  } else {
+    // end of track = when the last hum fades (use a silent timer-node so it also fires in background)
+    const tmr = ctx.createOscillator(); const z = ctx.createGain(); z.gain.value = 0; tmr.connect(z); z.connect(bus); tmr.start(t0); tmr.stop(end + 0.5); tmr.onended = () => onEnd && onEnd(); nodes.push(tmr, z);
+  }
+  return {
+    dead: false,
+    stop() {
+      this.dead = true;
+      try { bus.gain.cancelScheduledValues(ctx.currentTime); bus.gain.setValueAtTime(bus.gain.value, ctx.currentTime); bus.gain.linearRampToValueAtTime(0.0001, ctx.currentTime + 0.8); } catch (e) {}
+      setTimeout(() => nodes.forEach((n) => { try { n.stop && n.stop(); } catch (e) {} try { n.disconnect(); } catch (e) {} }), 1000);
+    },
+  };
+}
+
+export default function MusicPlayer({ theme }) {
+  const [open, setOpen] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [idx, setIdx] = useState(0);
+  const [vol, setVol] = useState(() => { try { const v = Number(localStorage.getItem("ft-music-vol")); return v > 0 ? v : 0.6; } catch (e) { return 0.6; } });
+  const R = useRef({ ctx: null, master: null, track: null, audio: null, idx: 0, playing: false });
+
+  const ensureCtx = async () => {
+    const r = R.current;
+    if (!r.ctx) {
+      const C = window.AudioContext || window.webkitAudioContext; const ctx = new C();
+      const master = ctx.createGain(); master.gain.value = vol; const comp = ctx.createDynamicsCompressor();
+      master.connect(comp);
+      try { // route through an <audio> element so it keeps playing when the screen locks / app is in background
+        const dest = ctx.createMediaStreamDestination(); comp.connect(dest);
+        const a = new Audio(); a.srcObject = dest.stream; a.play().catch(() => {}); r.audio = a;
+      } catch (e) { comp.connect(ctx.destination); }
+      r.ctx = ctx; r.master = master;
+    }
+    if (r.ctx.state === "suspended") await r.ctx.resume();
+    return r;
+  };
+  const startTrack = async (i) => {
+    const r = await ensureCtx();
+    if (r.track) r.track.stop();
+    r.idx = i; setIdx(i); r.playing = true; setPlaying(true);
+    const tr = buildTrack(r.ctx, r.master, TRACKS[i], () => { if (!tr.dead && R.current.playing) next(); });
+    r.track = tr;
+    try { if ("mediaSession" in navigator) { navigator.mediaSession.metadata = new MediaMetadata({ title: TRACKS[i].name, artist: "Fit Tracker" }); navigator.mediaSession.setActionHandler("nexttrack", () => next()); navigator.mediaSession.setActionHandler("pause", () => stop()); navigator.mediaSession.setActionHandler("play", () => startTrack(R.current.idx)); } } catch (e) {}
+  };
+  const next = () => { let n; do { n = Math.floor(Math.random() * TRACKS.length); } while (n === R.current.idx && TRACKS.length > 1); startTrack(n); };
+  const stop = () => { const r = R.current; r.playing = false; setPlaying(false); if (r.track) { r.track.stop(); r.track = null; } };
+  useEffect(() => { const r = R.current; if (r.master) r.master.gain.value = vol; try { localStorage.setItem("ft-music-vol", String(vol)); } catch (e) {} }, [vol]);
+  useEffect(() => () => { const r = R.current; r.playing = false; if (r.track) r.track.stop(); try { r.audio && r.audio.pause(); r.ctx && r.ctx.close(); } catch (e) {} }, []);
+
+  const btn = { background: theme.surface2, border: `1px solid ${theme.border}`, color: theme.text, borderRadius: 999, width: 40, height: 40, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" };
+  return (
+    <div style={{ position: "fixed", left: 14, bottom: 14, zIndex: 15 }}>
+      {open && (
+        <div style={{ background: theme.surface, border: `1px solid ${theme.border}`, borderRadius: 16, padding: 12, width: 250, marginBottom: 8, boxShadow: "0 8px 30px rgba(0,0,0,0.35)" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+            <div style={{ fontSize: 13, fontWeight: 800 }}>{playing ? TRACKS[idx].name : "Relax music"}</div>
+            <button onClick={() => setOpen(false)} style={{ background: "none", border: "none", color: theme.muted, cursor: "pointer" }}><X size={14} /></button>
+          </div>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 10 }}>
+            <button style={{ ...btn, background: theme.accent, color: "#fff", border: "none" }} onClick={() => (playing ? stop() : startTrack(R.current.idx))}>{playing ? <Pause size={16} /> : <Play size={16} />}</button>
+            <button style={btn} onClick={next}><SkipForward size={16} /></button>
+            <input type="range" min="0.05" max="1" step="0.05" value={vol} onChange={(e) => setVol(Number(e.target.value))} style={{ flex: 1, accentColor: theme.accent }} />
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 2, maxHeight: 150, overflowY: "auto" }}>
+            {TRACKS.map((t, i) => (
+              <button key={t.name} onClick={() => startTrack(i)} style={{ textAlign: "left", background: playing && idx === i ? theme.surface2 : "transparent", border: "none", color: playing && idx === i ? theme.accent : theme.text, fontSize: 12, fontWeight: 600, padding: "6px 8px", borderRadius: 8, cursor: "pointer" }}>{t.name}</button>
+            ))}
+          </div>
+        </div>
+      )}
+      <button onClick={() => setOpen(!open)} style={{ ...btn, width: 46, height: 46, background: playing ? theme.accent : theme.surface, color: playing ? "#fff" : theme.accent, boxShadow: "0 4px 16px rgba(0,0,0,0.35)" }} aria-label="Relax music"><Music size={20} /></button>
+    </div>
+  );
+}

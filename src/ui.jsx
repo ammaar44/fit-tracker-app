@@ -87,3 +87,67 @@ export function InfoButton({ theme, title, steps }) {
     </>
   );
 }
+
+
+/* ---------- 12-hour time (stored as "HH:MM" 24h so reminders keep working) ---------- */
+export function fmt12(v) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(v || "");
+  if (!m) return v || "";
+  const h = Number(m[1]);
+  return `${h % 12 || 12}:${m[2]} ${h >= 12 ? "PM" : "AM"}`;
+}
+export function TimeInput({ theme, value, onChange, clearable, autoFocus, style }) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(value || "");
+  const h24 = m ? Number(m[1]) : null;
+  const cur = m ? { h: String(h24 % 12 || 12), m: m[2], a: h24 >= 12 ? "PM" : "AM" } : { h: "", m: "", a: "" };
+  const emit = (k, v) => {
+    const n = { h: cur.h || "8", m: cur.m || "00", a: cur.a || "AM", [k]: v };
+    const hh = (Number(n.h) % 12) + (n.a === "PM" ? 12 : 0);
+    onChange(`${String(hh).padStart(2, "0")}:${n.m}`);
+  };
+  const mins = Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, "0"));
+  if (cur.m && !mins.includes(cur.m)) mins.push(cur.m), mins.sort();
+  const sel = { ...inputStyleBase(theme), width: "auto", padding: "6px 4px", fontSize: 13, minWidth: 0, flex: "0 0 auto" };
+  return (
+    <div style={{ display: "flex", gap: 4, alignItems: "center", ...style }}>
+      <select autoFocus={autoFocus} style={sel} value={cur.h} onChange={(e) => emit("h", e.target.value)}>
+        {!cur.h && <option value="">--</option>}
+        {Array.from({ length: 12 }, (_, i) => <option key={i + 1} value={String(i + 1)}>{i + 1}</option>)}
+      </select>
+      <span style={{ color: theme.muted }}>:</span>
+      <select style={sel} value={cur.m} onChange={(e) => emit("m", e.target.value)}>
+        {!cur.m && <option value="">--</option>}
+        {mins.map((x) => <option key={x} value={x}>{x}</option>)}
+      </select>
+      <select style={sel} value={cur.a} onChange={(e) => emit("a", e.target.value)}>
+        {!cur.a && <option value="">--</option>}
+        <option value="AM">AM</option><option value="PM">PM</option>
+      </select>
+      {clearable && value ? <button onClick={() => onChange("")} title="Clear" style={{ background: "none", border: "none", color: "#e5484d", cursor: "pointer", fontSize: 14, padding: "0 2px" }}>✕</button> : null}
+    </div>
+  );
+}
+
+
+/* ---------- Pleasant, clearly audible alert chime (two soft rising notes) ---------- */
+export function chime(volume = 0.5) {
+  try {
+    const C = window.AudioContext || window.webkitAudioContext;
+    const ctx = new C();
+    const comp = ctx.createDynamicsCompressor();
+    comp.connect(ctx.destination);
+    [[659.25, 0], [880, 0.22], [1318.5, 0.46]].forEach(([f, at]) => {
+      const t = ctx.currentTime + at;
+      [["sine", 1, 1], ["triangle", 2, 0.25]].forEach(([type, mult, amp]) => {
+        const o = ctx.createOscillator(); const g = ctx.createGain();
+        o.type = type; o.frequency.value = f * (mult === 2 ? 1 : 1);
+        if (mult === 2) o.frequency.value = f * 2;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(volume * amp, t + 0.03);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.9);
+        o.connect(g); g.connect(comp); o.start(t); o.stop(t + 1);
+      });
+    });
+    setTimeout(() => { try { ctx.close(); } catch (e) {} }, 1800);
+  } catch (e) { /* audio not allowed */ }
+}

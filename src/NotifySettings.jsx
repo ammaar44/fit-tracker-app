@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { inputStyleBase, InfoButton } from "./ui";
+import { inputStyleBase, InfoButton, TimeInput, chime } from "./ui";
 import { loadJSON, saveJSON } from "./lib/storage";
 import { registerForPush } from "./lib/firebase";
 
@@ -29,7 +29,7 @@ export default function NotifySettings({ theme }) {
     try {
       if (!("Notification" in window)) { setMsg("This browser can't show notifications."); return; }
       if (Notification.permission !== "granted") { setMsg("Turn on push notifications first."); return; }
-      try { navigator.vibrate && navigator.vibrate([250, 120, 250]); } catch (e) {}
+      chime(0.6); try { navigator.vibrate && navigator.vibrate([250, 120, 250]); } catch (e) {}
       if (!navigator.serviceWorker) { setMsg("This browser can't run background notifications. Open the installed app, or use Chrome."); return; }
       let reg = await navigator.serviceWorker.getRegistration();
       if (!reg) { await navigator.serviceWorker.register("/firebase-messaging-sw.js"); reg = await navigator.serviceWorker.ready; }
@@ -47,16 +47,16 @@ export default function NotifySettings({ theme }) {
           <option value={120}>2 hours (default)</option><option value={180}>3 hours</option>
         </select>
         <span style={{ fontSize: 12, color: theme.muted }}>from</span>
-        <input type="time" style={{ ...inputStyle, width: 100 }} value={wr.from} onChange={(e) => update({ from: e.target.value })} />
+        <TimeInput theme={theme} value={wr.from} onChange={(v) => update({ from: v || "07:00" })} />
         <span style={{ fontSize: 12, color: theme.muted }}>to</span>
-        <input type="time" style={{ ...inputStyle, width: 100 }} value={wr.to} onChange={(e) => update({ to: e.target.value })} />
+        <TimeInput theme={theme} value={wr.to} onChange={(v) => update({ to: v || "22:00" })} />
       </div>
       <div style={{ fontSize: 12, color: theme.muted, marginBottom: 6 }}>🍽️ Meal reminders (clear a time to turn it off)</div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
         {["Breakfast", "Lunch", "Dinner"].map((t) => (
           <div key={t}>
             <div style={{ fontSize: 11, color: theme.muted }}>{t}</div>
-            <input type="time" style={{ ...inputStyle, width: 100 }} value={(wr.meals && wr.meals[t]) || ""} onChange={(e) => update({ meals: { ...(wr.meals || {}), [t]: e.target.value } })} />
+            <TimeInput theme={theme} clearable value={(wr.meals && wr.meals[t]) || ""} onChange={(v) => update({ meals: { ...(wr.meals || {}), [t]: v } })} />
           </div>
         ))}
       </div>
