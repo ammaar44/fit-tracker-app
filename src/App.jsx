@@ -546,6 +546,34 @@ function ProfileModal({ theme, profile, onSave, onSkip }) {
 }
 
 /* ---------- TODAY ---------- */
+const MOTIVATION = [
+  "Small steps every day beat big plans someday.", "You don't have to be perfect, just keep showing up.", "Discipline is doing it even when you don't feel like it.",
+  "Your future self is watching. Make them proud.", "One more rep. One more page. One more try.", "Progress is quiet. Keep going anyway.",
+  "Tired is temporary. Quitting is permanent.", "Be stronger than your excuses.", "Today's effort is tomorrow's result.",
+  "Start now. Momentum will catch up.", "Focus on the next hour, not the whole mountain.", "Champions train when no one is watching.",
+  "Drink water. Stand tall. Get it done.", "You are one good decision away from a better day.", "Consistency turns ordinary into extraordinary.",
+  "Hard work beats talent when talent sleeps.", "Don't stop when you're tired. Stop when you're done.", "Every tick on your list is a win.",
+  "Your only competition is who you were yesterday.", "Energy flows where focus goes.", "Do it tired. Do it scared. Just do it.",
+  "Strong body, sharp mind, steady habits.", "Fall seven times, stand up eight.", "The best time to start was yesterday. The next best is now.",
+  "Make this hour count.", "Sweat now, shine later.", "Dreams need daily work.", "Fuel your body, protect your focus.",
+  "You've survived every hard day so far.", "Be proud of how far you've come.", "Win the morning, win the day.", "Rest is part of the plan. Recharge, then rise.",
+  "Goals don't reach themselves. Move.", "Make it a little better than yesterday.", "Nobody remembers the excuses, only the results.", "Keep going. You're closer than you think.",
+  "Breathe. Reset. Go again.", "Your habits are building your future.", "Be the energy you want to see.", "Finish what you started today.",
+  "Slow progress is still progress.", "Show up for yourself.", "Strength grows at the edge of comfort.", "A calm mind studies better.",
+  "One tick at a time.", "Believe it, then build it.", "Wake up with purpose, sleep with pride.", "You've got this. Now prove it.",
+];
+const motivationNow = (d = new Date()) => {
+  const day = Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 86400000);
+  return MOTIVATION[(day * 5 + d.getHours() * 7) % MOTIVATION.length];
+};
+function MotivationLine({ theme }) {
+  const [line, setLine] = useState(motivationNow());
+  useEffect(() => { const t = setInterval(() => setLine(motivationNow()), 60000); return () => clearInterval(t); }, []);
+  return (
+    <div style={{ textAlign: "center", fontSize: 17, fontWeight: 700, lineHeight: 1.35, padding: "4px 10px", color: theme.accent3 || theme.accent }}>{line}</div>
+  );
+}
+
 function TodayTab({ theme, todaysPlan, workoutLog, toggleExercise, workoutPct, waterPct, mealPct, habitPct, habits, habitLog, toggleHabit, tasks, toggleTask, mood, saveMood, goToTab, warnings, goals, goalAuto }) {
   const openTasks = tasks.filter(t => !t.done).slice(0, 4);
   return (
@@ -555,21 +583,23 @@ function TodayTab({ theme, todaysPlan, workoutLog, toggleExercise, workoutPct, w
         <span><span style={{ color: theme.accent }}>●</span> Workout</span><span><span style={{ color: theme.accent2 }}>●</span> Water</span><span><span style={{ color: theme.accent3 }}>●</span> Meals</span><span><span style={{ color: theme.accent4 || theme.accent2 }}>●</span> Habits</span>
       </div>
 
+      <MotivationLine theme={theme} />
+
       <WarningsBanner theme={theme} warnings={warnings} />
 
       {goals.length > 0 && (
-        <div style={{ display: "grid", gridTemplateColumns: goals.length > 1 ? "1fr 1fr" : "1fr", gap: 10 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: 12 }}>
           {goals.slice(0, 4).map(g => {
             const au = goalAuto(g);
             const pct = au ? au.pct : (g.target ? Math.min(1, g.current / g.target) : 0);
             return (
-              <div key={g.id} onClick={() => goToTab("goals")} style={{ background: theme.surface, border: `1px solid ${theme.border}`, borderRadius: theme.radius, padding: "12px 12px 10px", cursor: "pointer" }}>
-                <div style={{ fontSize: 15, fontWeight: 700, lineHeight: 1.25, wordBreak: "break-word" }}>{g.title}</div>
-                <div style={{ fontSize: 12, color: theme.muted, margin: "4px 0 8px" }}>
+              <div key={g.id} onClick={() => goToTab("goals")} style={{ background: theme.surface, border: `1px solid ${theme.border}`, borderRadius: theme.radius, padding: "18px 16px 14px", cursor: "pointer" }}>
+                <div style={{ fontSize: 30, fontWeight: 900, lineHeight: 1.15, wordBreak: "break-word", letterSpacing: -0.5 }}>{g.title}</div>
+                <div style={{ fontSize: 15, fontWeight: 600, color: theme.muted, margin: "6px 0 12px" }}>
                   {au ? (au.over ? "Date passed" : au.daysLeft === 0 ? "Today!" : `${au.daysLeft} day${au.daysLeft === 1 ? "" : "s"} left`) : `${g.current}/${g.target} ${g.unit || ""}`}
                 </div>
                 <ProgressBar pct={pct} color={theme.accent} theme={theme} />
-                <div style={{ fontSize: 11, color: theme.muted, marginTop: 4, textAlign: "right" }}>{Math.round(pct * 100)}%</div>
+                <div style={{ fontSize: 20, fontWeight: 800, marginTop: 6, textAlign: "right" }}>{Math.round(pct * 100)}%</div>
               </div>
             );
           })}
