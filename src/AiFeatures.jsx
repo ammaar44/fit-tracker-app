@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Camera, Sparkles, Eye, Send, Check, X, Plus, Dumbbell, CalendarClock, GraduationCap, Image as ImageIcon, Square as StopIcon, Play, Minus, Heart, Footprints, Watch, Search } from "lucide-react";
 import { Card, Pill, IconBtn, SectionTitle, inputStyleBase, dashedBtn, PrimaryBtn, GhostBtn, ErrorText, Label, Popup, InfoButton, TimeInput, fmt12, chime } from "./ui";
+import { createKeepAlive, requestWake, notifyAway, closeAwayNotification } from "./lib/bgfocus";
 import { callAI, fileToBase64, videoFrame, sigDiff } from "./lib/ai";
 import { loadJSON, saveJSON } from "./lib/storage";
 import { CUISINES, FOOD_DB, searchFoods } from "./foodDb";
@@ -514,13 +515,14 @@ export function SmartFocus({ theme, distractionsToday, onDistraction }) {
   const checkRef = useRef(null);
   const onDistractionRef = useRef(onDistraction);
   onDistractionRef.current = onDistraction;
-  const s = useRef({ running: false, busy: false, stream: null, timer: null, lastSig: null, lastApiAt: 0, lastState: "", bad: 0, phoneOkUntil: 0, pausedUntil: 0, note: "", lastAlertAt: 0, alertOpen: false, hiddenAt: 0, topic: "" }).current;
+  const s = useRef({ running: false, busy: false, stream: null, timer: null, lastSig: null, lastApiAt: 0, lastState: "", bad: 0, phoneOkUntil: 0, pausedUntil: 0, note: "", lastAlertAt: 0, alertOpen: false, hiddenAt: 0, topic: "", ka: null, wake: null, awayT: null, alarmT: null, away: false }).current;
   s.topic = topic;
 
   useEffect(() => { (async () => { const c = await loadJSON("ai-camera-consent", null); if (c?.ok) setConsent(true); })(); }, []);
 
   const stopStream = () => { s.stream?.getTracks().forEach((t) => t.stop()); s.stream = null; if (videoRef.current) videoRef.current.srcObject = null; };
-  const stopAll = () => { s.running = false; clearInterval(s.timer); s.timer = null; stopStream(); };
+  const stopAway = () => { clearTimeout(s.awayT); clearInterval(s.alarmT); s.awayT = null; s.alarmT = null; s.away = false; closeAwayNotification(); };
+  const stopAll = () => { s.running = false; clearInterval(s.timer); s.timer = null; stopAway(); stopStream(); try { s.wake && s.wake.release(); } catch (e) {} s.wake = null; if (s.ka) { s.ka.stop(); s.ka = null; } };
   useEffect(() => () => stopAll(), []); // eslint-disable-line
 
   const startCamera = async () => {
@@ -538,7 +540,7 @@ export function SmartFocus({ theme, distractionsToday, onDistraction }) {
     }
   };
 
-  const raiseAlert = (a) => { s.alertOpen = true; s.lastAlertAt = Date.now(); setAlertBox(a); beep(); };
+  const raiseAlert = (a) => { s.alertOpen = true; s.lastAlertAt = Date.now(); setAlertBox(a); if (s.ka) { s.ka.alarm(); try { navigator.vibrate?.([200, 100, 200]); } catch (e) {} } else beep(); };
   const distract = (kind, extraMsg) => {
     if (s.alertOpen || Date.now() - s.lastAlertAt < 60000) return;
     s.bad = 0;
@@ -557,7 +559,7 @@ export function SmartFocus({ theme, distractionsToday, onDistraction }) {
     }
     if (d.state === "phone" && Date.now() < s.phoneOkUntil) { s.bad = 0; return; }
     s.bad += 1;
-    if (s.bad >= 2 || d.confidence >= 0.85) distract(d.state);
+    if (s.bad >= 2 || d.confidence >= 0.75) distract(d.state);
   };
 
   const check = async () => {
@@ -569,9 +571,11 @@ export function SmartFocus({ theme, distractionsToday, onDistraction }) {
     if (!track || track.readyState !== "live") { await startCamera(); return; }
     const frame = videoFrame(v);
     if (!frame) return;
-    // Save cost: if the picture barely changed since a "focused" result, don't ask the AI again yet.
-    if (s.lastState === "focused" && Date.now() - s.lastApiAt < 60000 && sigDiff(frame.sig, s.lastSig) < 6) {
-      setCounts((c) => ({ total: c.total + 1, focused: c.focused + 1 }));
+    const gap = Date.now() - s.lastApiAt;
+    if (gap < 9000) return; // fastest safe pace for the free AI limit
+    // Nothing changed since a "focused" result: skip the AI for a while (saves the free limit), but re-check at least every 30s
+    if (s.lastState === "focused" && gap < 30000 && sigDiff(frame.sig, s.lastSig) < 6) {
+      if (Date.now() - (s.lastCountAt || 0) > 9000) { s.lastCountAt = Date.now(); setCounts((cc) => ({ total: cc.total + 1, focused: cc.focused + 1 })); }
       return;
     }
     s.busy = true; s.lastSig = frame.sig;
@@ -583,17 +587,29 @@ export function SmartFocus({ theme, distractionsToday, onDistraction }) {
   };
   checkRef.current = check;
 
-  // Leaving the app (switching to another app / tab) counts as a distraction too.
+  // Leaving the app (other app, other browser tab, locked screen) = loud alert after 4 seconds, repeated until you come back.
   useEffect(() => {
     const onVis = () => {
       if (!s.running) return;
-      if (document.hidden) { s.hiddenAt = Date.now(); return; }
+      if (document.hidden) {
+        s.hiddenAt = Date.now();
+        if (Date.now() < s.pausedUntil) return;
+        clearTimeout(s.awayT);
+        s.awayT = setTimeout(() => {
+          if (!s.running || !document.hidden) return;
+          s.away = true;
+          onDistractionRef.current?.(1);
+          const ring = () => { s.ka && s.ka.alarm(); notifyAway("Come back to focus", "You left your study session. Open Fit Tracker now."); };
+          ring(); clearInterval(s.alarmT); s.alarmT = setInterval(ring, 5000);
+        }, 4000);
+        return;
+      }
+      s.ka && s.ka.resume();
+      requestWake().then((w) => { if (s.running) s.wake = w; });
+      const wasAway = s.away; stopAway();
       if (!s.hiddenAt) return;
       const secs = (Date.now() - s.hiddenAt) / 1000; s.hiddenAt = 0;
-      if (secs >= 20 && Date.now() >= s.pausedUntil && !s.alertOpen) {
-        onDistractionRef.current?.(1);
-        raiseAlert({ kind: "distracted", message: `You left the app for ${fmtSecs(secs)}.` });
-      }
+      if (wasAway) { s.lastAlertAt = Date.now(); setAlertBox({ kind: "distracted", message: `You were away for ${fmtSecs(secs)}.` }); s.alertOpen = true; }
     };
     document.addEventListener("visibilitychange", onVis);
     return () => document.removeEventListener("visibilitychange", onVis);
@@ -602,11 +618,14 @@ export function SmartFocus({ theme, distractionsToday, onDistraction }) {
   const start = async () => {
     if (!(await startCamera())) return;
     saveJSON("ai-camera-consent", { ok: true });
+    try { if (!s.ka) s.ka = createKeepAlive(); } catch (e) { s.ka = null; }
+    requestWake().then((w) => { if (s.running) s.wake = w; });
+    try { if (typeof Notification !== "undefined" && Notification.permission === "default") Notification.requestPermission(); } catch (e) {}
     Object.assign(s, { running: true, busy: false, lastSig: null, lastApiAt: 0, lastState: "", bad: 0, phoneOkUntil: 0, pausedUntil: 0, note: "", alertOpen: false, lastAlertAt: 0 });
     setRunning(true); setStatus(null); setAlertBox(null); setCounts({ total: 0, focused: 0 }); setAiError(""); setOnBreak(false);
     clearInterval(s.timer);
-    s.timer = setInterval(() => checkRef.current?.(), 20000);
-    setTimeout(() => checkRef.current?.(), 3000);
+    s.timer = setInterval(() => checkRef.current?.(), 2000);
+    setTimeout(() => checkRef.current?.(), 1500);
   };
   const stop = () => { stopAll(); setRunning(false); setAlertBox(null); s.alertOpen = false; };
 

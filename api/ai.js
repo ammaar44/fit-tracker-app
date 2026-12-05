@@ -20,7 +20,7 @@ const MAX_IMAGE_B64 = 1_500_000;
 const MAX_TEXT = 4000;
 // Best-effort per-user throttle (resets when the serverless instance restarts). Gemini's own free-tier
 // limits are the real cap, and the free tier can't generate a bill.
-const THROTTLE = { focus: { perMin: 6 }, form: { perMin: 14 }, other: { perMin: 12 } };
+const THROTTLE = { focus: { perMin: 8 }, form: { perMin: 14 }, other: { perMin: 12 } };
 
 class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }

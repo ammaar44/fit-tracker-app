@@ -500,7 +500,7 @@ export default function App() {
             {tab === "goals" && <GoalsTab theme={theme} goals={goals} addGoal={addGoal} updateGoal={updateGoal} deleteGoal={deleteGoal} goalAuto={goalAuto} />}
             {tab === "tasks" && <TasksTab theme={theme} tasks={tasks} addTask={addTask} toggleTask={toggleTask} cycleTaskPriority={cycleTaskPriority} updateTask={updateTask} deleteTask={deleteTask} />}
             {tab === "notes" && <NotesTab theme={theme} notes={notes} addNote={addNote} updateNote={updateNote} deleteNote={deleteNote} noteBusy={noteBusy} />}
-            {tab === "focus" && <FocusTab theme={theme} focusLog={focusLog} logFocusSession={logFocusSession} logDistractions={logDistractions} />}
+            <div style={{ display: tab === "focus" ? "block" : "none" }}><FocusTab theme={theme} focusLog={focusLog} logFocusSession={logFocusSession} logDistractions={logDistractions} /></div>
             {tab === "mood" && <MoodTab theme={theme} mood={mood} saveMood={saveMood} />}
             {tab === "ai" && <AiTab theme={theme} ctx={aiCtx} />}
             {tab === "health" && <HealthTab theme={theme} />}
