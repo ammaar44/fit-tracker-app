@@ -29,7 +29,7 @@ export default function NotifySettings({ theme }) {
     try {
       if (!("Notification" in window)) { setMsg("This browser can't show notifications."); return; }
       if (Notification.permission !== "granted") { setMsg("Turn on push notifications first."); return; }
-      chime(0.6); try { navigator.vibrate && navigator.vibrate([250, 120, 250]); } catch (e) {}
+      chime(0.3); try { navigator.vibrate && navigator.vibrate([250, 120, 250]); } catch (e) {}
       if (!navigator.serviceWorker) { setMsg("This browser can't run background notifications. Open the installed app, or use Chrome."); return; }
       let reg = await navigator.serviceWorker.getRegistration();
       if (!reg) { await navigator.serviceWorker.register("/firebase-messaging-sw.js"); reg = await navigator.serviceWorker.ready; }

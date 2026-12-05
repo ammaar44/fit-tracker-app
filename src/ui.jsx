@@ -129,25 +129,22 @@ export function TimeInput({ theme, value, onChange, clearable, autoFocus, style 
 }
 
 
-/* ---------- Pleasant, clearly audible alert chime (two soft rising notes) ---------- */
-export function chime(volume = 0.5) {
+/* ---------- Soft reminder sound (gentle two-note bell). Alerts use the buzzer in lib/bgfocus.js ---------- */
+export function chime(volume = 0.3) {
   try {
     const C = window.AudioContext || window.webkitAudioContext;
-    const ctx = new C();
-    const comp = ctx.createDynamicsCompressor();
-    comp.connect(ctx.destination);
-    [[659.25, 0], [880, 0.22], [1318.5, 0.46]].forEach(([f, at]) => {
+    const ctx = new C(); if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    const comp = ctx.createDynamicsCompressor(); comp.connect(ctx.destination);
+    [[783.99, 0], [1046.5, 0.32]].forEach(([f, at]) => {
       const t = ctx.currentTime + at;
-      [["sine", 1, 1], ["triangle", 2, 0.25]].forEach(([type, mult, amp]) => {
+      [["sine", f, 1], ["sine", f * 2.01, 0.18]].forEach(([type, fr, amp]) => {
         const o = ctx.createOscillator(); const g = ctx.createGain();
-        o.type = type; o.frequency.value = f * (mult === 2 ? 1 : 1);
-        if (mult === 2) o.frequency.value = f * 2;
-        g.gain.setValueAtTime(0.0001, t);
-        g.gain.exponentialRampToValueAtTime(volume * amp, t + 0.03);
-        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.9);
-        o.connect(g); g.connect(comp); o.start(t); o.stop(t + 1);
+        o.type = type; o.frequency.value = fr;
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(volume * amp, t + 0.04);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 1.3);
+        o.connect(g); g.connect(comp); o.start(t); o.stop(t + 1.4);
       });
     });
-    setTimeout(() => { try { ctx.close(); } catch (e) {} }, 1800);
+    setTimeout(() => { try { ctx.close(); } catch (e) {} }, 2200);
   } catch (e) { /* audio not allowed */ }
 }

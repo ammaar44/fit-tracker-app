@@ -7,6 +7,7 @@ import {
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from "recharts";
 import { TimeInput, fmt12 } from "./ui";
 import MusicPlayer from "./Music";
+import { useLocalReminders } from "./lib/localReminders";
 
 const THEMES = {
   forge: { label: "Forge", bg: "#15171C", surface: "#1E2128", surface2: "#262A33", text: "#EDEFF3", muted: "#8A8F9C", accent: "#FF6B35", accent2: "#4CC9F0", accent3: "#FFD23F", accent4: "#B18CFF", border: "#2E323C", radius: "16px", pill: "999px" },
@@ -211,6 +212,7 @@ export default function App() {
   useEffect(() => { (async () => { setRoutineScore((await loadJSON("routine-score", {})) || {}); setTimetable(await loadJSON("timetable", null)); })(); }, []);
   const bumpRoutine = (d, delta) => setRoutineScore(prev => { const n = { ...prev, [d]: Math.max(0, (prev[d] || 0) + delta) }; saveJSON("routine-score", n); return n; });
   const [mood, setMood] = useState(null);
+  useLocalReminders({ date, habits, habitLog, tasks, water, waterGoal });
   const [focusLog, setFocusLog] = useState({ sessions: 0, minutes: 0 });
 
   const [statsRange, setStatsRange] = useState("week");

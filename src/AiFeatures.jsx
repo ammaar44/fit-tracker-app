@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Camera, Sparkles, Eye, Send, Check, X, Plus, Dumbbell, CalendarClock, GraduationCap, Image as ImageIcon, Square as StopIcon, Play, Minus, Heart, Footprints, Watch, Search } from "lucide-react";
 import { Card, Pill, IconBtn, SectionTitle, inputStyleBase, dashedBtn, PrimaryBtn, GhostBtn, ErrorText, Label, Popup, InfoButton, TimeInput, fmt12, chime } from "./ui";
-import { createKeepAlive, requestWake, notifyAway, closeAwayNotification } from "./lib/bgfocus";
+import { createKeepAlive, requestWake, notifyAway, closeAwayNotification, buzzer } from "./lib/bgfocus";
 import { callAI, fileToBase64, videoFrame, sigDiff } from "./lib/ai";
 import { loadJSON, saveJSON } from "./lib/storage";
 import { CUISINES, FOOD_DB, searchFoods } from "./foodDb";
@@ -485,10 +485,7 @@ function CameraConsent({ theme, onAllow, onClose }) {
 }
 
 /* ======================= Smart focus (camera distraction detection) ======================= */
-function beep() {
-  chime(0.6);
-  try { navigator.vibrate?.([200, 100, 200]); } catch (e) { /* not supported */ }
-}
+function beep() { buzzer(); }
 
 const STATE_LABEL = { focused: "Focused", phone: "On phone", away: "Away", sleepy: "Sleepy", other: "Distracted", unsure: "Checking…" };
 const DISTRACTION_MSG = {
@@ -540,7 +537,7 @@ export function SmartFocus({ theme, distractionsToday, onDistraction }) {
     }
   };
 
-  const raiseAlert = (a) => { s.alertOpen = true; s.lastAlertAt = Date.now(); setAlertBox(a); if (s.ka) { s.ka.alarm(); try { navigator.vibrate?.([200, 100, 200]); } catch (e) {} } else beep(); };
+  const raiseAlert = (a) => { s.alertOpen = true; s.lastAlertAt = Date.now(); setAlertBox(a); if (s.ka) s.ka.alarm(); else beep(); };
   const distract = (kind, extraMsg) => {
     if (s.alertOpen || Date.now() - s.lastAlertAt < 60000) return;
     s.bad = 0;
