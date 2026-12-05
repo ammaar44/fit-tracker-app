@@ -58,7 +58,7 @@ Rules: only fill values clearly visible; use null for anything not shown. Heart 
 Build a daily habit schedule with a clock time for each habit.
 ${JSON_ONLY}
 Schema: {"summary": string (max 20 words), "habits": [{"name": string (max 40 chars), "time": "HH:MM"}]}
-Rules: 5 to 8 habits, 24-hour times, sorted by time, between the person's wake time and bedtime. Each habit is small and specific (e.g. "Drink a glass of water", "10 min stretching", "Review today's notes"). Fit the person's goals, do not repeat habits already in "existing", and keep a calm wind-down habit before bed. For under-18s keep everything age-appropriate and include enough sleep.`,
+Rules: 5 to 8 habits (or the exact number in answers "Number of habits"), use the person's tickable "answers" ("no preference" means you decide) and "anythingElse" so the habits match their focus areas, struggles, time available, effort level and best times of day. 24-hour times, sorted by time, between the person's wake time and bedtime. Each habit is small and specific (e.g. "Drink a glass of water", "10 min stretching", "Review today's notes"). Fit the person's goals, do not repeat habits already in "existing", and keep a calm wind-down habit before bed. For under-18s keep everything age-appropriate and include enough sleep.`,
 
   form: () =>
     `${COMMON}
@@ -93,14 +93,17 @@ Rules: "name" must be a common exercise name (e.g. "Lat Pulldown"). Suggest begi
 Create a weekly workout plan.
 ${JSON_ONLY}
 Schema: {"summary": string (max 25 words), "plan": {"Mon": {"name": string, "exercises": [{"name": string, "sets": integer, "reps": integer}]}, "Tue": ..., "Wed": ..., "Thu": ..., "Fri": ..., "Sat": ..., "Sun": ...}}
-Rules: include all 7 keys. Train exactly the requested number of days, spread sensibly with rest days between hard sessions. Rest day = {"name":"Rest","exercises":[]}. Day names like "Push", "Pull", "Legs", "Upper", "Full Body". Fit the session length (about 1 exercise per 8-10 minutes, 3-7 exercises). Use only equipment the user has. Use common exercise names. Match the level (beginner: simpler lifts, lower volume). Respect "notes" (injuries, preferences).`,
+Rules: include all 7 keys. Train exactly the requested number of days, spread sensibly with rest days between hard sessions. Rest day = {"name":"Rest","exercises":[]}. Day names like "Push", "Pull", "Legs", "Upper", "Full Body", "Skills", "Conditioning". Fit the session length (about 1 exercise per 8-10 minutes, 3-8 exercises). Use ONLY the equipment listed. Use common exercise names; for timed holds or intervals put the seconds (max 60) in reps and write "(sec)" in the name. Reps are integers 1-60.
+Styles: build the week in the requested "styles". Calisthenics = bodyweight skills and progressions (push-ups, pull-ups, dips, squats variations, core, holds). Hybrid = strength plus conditioning/running in the same week. Gym/bodybuilding = split-based muscle building with machines and free weights. Powerlifting = squat, bench, deadlift focus. CrossFit/functional/HIIT = mixed circuits. Yoga/mobility/pilates = flexibility and control. Running/endurance, boxing/martial arts, kettlebell, resistance bands, dance and sports training follow their own usual exercises. If several styles or "Mix it up" are given, blend them sensibly across the days.
+Safety: "avoid" lists body parts or injuries; never program exercises that load them, use safer alternatives, and keep everything beginner-safe for under-18s. Match the level. Respect "notes". This is fitness guidance, not medical advice.
+If an image is attached it may show the person's own body (starting condition) and/or their gym, equipment or space. Use it quietly to choose sensible exercise selection, volume, intensity and progression (for example build, posture or mobility limits you can plainly see) and to use the equipment visible. Never judge, rate or shame the body, never give weight, body-fat or medical numbers, never diagnose, and do not describe the person's appearance in the output. If the photo is unclear or irrelevant, ignore it.`,
 
   timetable: () =>
     `${COMMON}
 Create a realistic weekly timetable for a student/learner.
 ${JSON_ONLY}
 Schema: {"summary": string (max 25 words), "week": {"Mon": [{"start": "HH:MM", "end": "HH:MM", "title": string, "kind": "study"|"class"|"workout"|"meal"|"rest"|"sleep"|"free"}], "Tue": ..., ..., "Sun": ...}}
-Rules: 24-hour times. Blocks sorted, no overlaps, covering wake time to bedtime. Respect school/college hours (kind "class") on the given days only. Include meals, short breaks (study blocks of 25-50 min then a break), a wind-down before sleep, and sleep of at least 8 hours for under-18s (7 otherwise). Place workouts ONLY on the "workoutDays" given, at the preferred time, about 60 minutes. Spread subjects fairly, giving harder or exam-near subjects more time and putting hard subjects when the person is freshest. Include a light weekly revision block. Block titles must be specific (e.g. "Maths: Quadratic equations practice").`,
+Rules: 24-hour times. Blocks sorted, no overlaps, covering wake time to bedtime. Respect school/college hours (kind "class") on the given days only. Include meals, short breaks (study blocks of 25-50 min then a break), a wind-down before sleep, and sleep of at least 8 hours for under-18s (7 otherwise). Place workouts ONLY on the "workoutDays" given, at the preferred time, about 60 minutes. Spread subjects fairly, giving harder or exam-near subjects more time and putting hard subjects when the person is freshest. Include a light weekly revision block. Block titles must be specific (e.g. "Maths: Quadratic equations practice"). Follow the tickable "answers" (study style, best focus times, weekend plan, things to include, priority, break length, travel time; "no preference" means you decide) and "anythingElse".`,
 
   doubt: () =>
     `${COMMON}
@@ -164,7 +167,7 @@ export function buildRequest(data) {
       return { models: fastModels(), think: "low", maxOut: 900, system, contents: [{ role: "user", parts: [{ text: `Today's data (JSON): ${input}` }] }], json: true, bucket: "other" };
     }
     case "habits": {
-      const input = ctxJson({ wakeTime: data.wakeTime, sleepTime: data.sleepTime, goals: data.goals, existing: data.existing, age: data.age });
+      const input = ctxJson({ wakeTime: data.wakeTime, sleepTime: data.sleepTime, goals: data.goals, existing: data.existing, age: data.age, answers: data.answers, anythingElse: cap(data.anythingElse, 300) });
       return { models: fastModels(), think: "low", maxOut: 1500, system, contents: [{ role: "user", parts: [{ text: `Input (JSON): ${input}` }] }], json: true, bucket: "other" };
     }
     case "form": {
@@ -190,7 +193,13 @@ export function buildRequest(data) {
       const text = hint ? `hint: ${hint}\nAnalyze the photo.` : "Analyze the photo.";
       return { models: fastModels(), think: "minimal", maxOut: 2000, system, contents: [{ role: "user", parts: [imagePart(data.image), { text }] }], json: true, bucket: "other" };
     }
-    case "plan":
+    case "plan": {
+      const input = cap(JSON.stringify(data.input || {}), 3500);
+      const parts = [];
+      if (data.image) { checkImage(data.image); parts.push(imagePart(data.image)); }
+      parts.push({ text: `Input (JSON): ${input}` });
+      return { models: smartModels(), think: "low", maxOut: 8000, system, contents: [{ role: "user", parts }], json: true, bucket: "other" };
+    }
     case "timetable": {
       const input = cap(JSON.stringify(data.input || {}), 3000);
       return { models: smartModels(), think: "low", maxOut: task === "plan" ? 8000 : 12000, system, contents: [{ role: "user", parts: [{ text: `Input (JSON): ${input}` }] }], json: true, bucket: "other" };

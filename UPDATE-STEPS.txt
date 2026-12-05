@@ -1,4 +1,4 @@
-This zip has everything (replaces v8, v9, v10). Copy these 6 files into your fit-tracker-app folder, replacing old ones:
+Copy these 6 files into your fit-tracker-app folder, replacing old ones (keep exact names):
   api\ai.js
   src\App.jsx
   src\AiFeatures.jsx
