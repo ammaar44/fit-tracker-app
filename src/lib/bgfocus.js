@@ -31,7 +31,7 @@ export function buzzer() {
 }
 
 // A looping silent clip: phones keep the page alive while "media" is playing.
-function silentAudio() {
+export function silentAudio() {
   const sr = 8000, n = sr; const buf = new ArrayBuffer(44 + n * 2); const v = new DataView(buf);
   const w = (o, s) => { for (let k = 0; k < s.length; k++) v.setUint8(o + k, s.charCodeAt(k)); };
   w(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); w(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);

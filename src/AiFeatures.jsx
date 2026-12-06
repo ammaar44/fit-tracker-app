@@ -1,6 +1,9 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Camera, Sparkles, Eye, Send, Check, X, Plus, Dumbbell, CalendarClock, GraduationCap, Image as ImageIcon, Square as StopIcon, Play, Minus, Heart, Footprints, Watch, Search } from "lucide-react";
 import { Card, Pill, IconBtn, SectionTitle, inputStyleBase, dashedBtn, PrimaryBtn, GhostBtn, ErrorText, Label, Popup, InfoButton, TimeInput, fmt12, chime } from "./ui";
+import AiSays from "./AiSays";
+import PoseCoach from "./Coach";
+import { speakAI } from "./lib/voice";
 import { createKeepAlive, requestWake, notifyAway, closeAwayNotification, buzzer } from "./lib/bgfocus";
 import { callAI, fileToBase64, videoFrame, sigDiff } from "./lib/ai";
 import { loadJSON, saveJSON } from "./lib/storage";
@@ -51,6 +54,7 @@ export function ScanMeal({ theme, onAdd }) {
   const [result, setResult] = useState(null);
   const [items, setItems] = useState([]);
   const [type, setType] = useState(defaultMealType());
+  const [say, setSay] = useState("");
   const photo = usePhoto();
   const inputStyle = inputStyleBase(theme);
 
@@ -61,7 +65,10 @@ export function ScanMeal({ theme, onAdd }) {
     if (!res.ok) { setError(res.error); return; }
     const d = res.data || {};
     setResult(d);
-    setItems((Array.isArray(d.items) ? d.items : []).map((it, i) => ({
+    const its = (Array.isArray(d.items) ? d.items : []);
+    if (its.length) { const kc = its.reduce((a, it) => a + clampInt(it.calories, 0, 5000, 0), 0); const pr = its.reduce((a, it) => a + clampInt(it.protein_g, 0, 500, 0), 0); setSay(`I can see ${its.map((it) => String(it.name || "food")).slice(0, 4).join(", ")}. That is about ${kc} calories and ${pr} grams of protein. Check the numbers, fix anything that looks off, then add it to your log.`); }
+    else if (d.is_food === false) setSay("I could not see any food in this photo. Try a closer, brighter shot.");
+    setItems(its.map((it, i) => ({
       key: i, name: String(it.name || "Food").slice(0, 60), portion: it.portion || "",
       calories: clampInt(it.calories, 0, 5000, 0), protein_g: clampInt(it.protein_g, 0, 500, 0),
       carbs_g: clampInt(it.carbs_g, 0, 800, 0), fat_g: clampInt(it.fat_g, 0, 500, 0),
@@ -70,7 +77,7 @@ export function ScanMeal({ theme, onAdd }) {
 
   const onPhoto = (b64) => { setImg(b64); setPreview(`data:image/jpeg;base64,${b64}`); setResult(null); setItems([]); analyze(b64); };
   const total = items.reduce((s, i) => s + Number(i.calories || 0), 0);
-  const reset = () => { setImg(null); setPreview(null); setResult(null); setItems([]); setError(""); };
+  const reset = () => { setSay(""); setImg(null); setPreview(null); setResult(null); setItems([]); setError(""); };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 6 }}>
@@ -88,6 +95,7 @@ export function ScanMeal({ theme, onAdd }) {
         </div>
       )}
       <ErrorText>{error}</ErrorText>
+      <AiSays theme={theme} text={say} />
 
       {result && result.is_food === false && <div style={{ fontSize: 13, color: theme.muted }}>I couldn't see food in this photo. Try a closer, brighter shot.</div>}
 
@@ -129,6 +137,7 @@ export function FoodBrowser({ theme, onAdd }) {
   const [selected, setSelected] = useState(null);
   const [qty, setQty] = useState(1);
   const [aiItems, setAiItems] = useState([]);
+  const [say, setSay] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const inputStyle = inputStyleBase(theme);
@@ -136,7 +145,7 @@ export function FoodBrowser({ theme, onAdd }) {
   const list = searching ? searchFoods(q) : FOOD_DB[cuisine] || [];
 
   const askAI = async () => {
-    setBusy(true); setError(""); setAiItems([]);
+    setBusy(true); setError(""); setAiItems([]); setSay("");
     const res = await callAI("food", { query: q.trim() });
     setBusy(false);
     if (!res.ok) { setError(res.error); return; }
@@ -147,6 +156,7 @@ export function FoodBrowser({ theme, onAdd }) {
       carbs_g: clampInt(it.carbs_g, 0, 800, 0), fat_g: clampInt(it.fat_g, 0, 500, 0),
     }));
     if (!items.length) setError("AI couldn't find that dish. Try a simpler name.");
+    else setSay(`I found ${items.length} match${items.length > 1 ? "es" : ""} for ${q.trim()}. ${items[0].name} is about ${items[0].calories} calories per ${items[0].unit}, with ${items[0].protein_g} grams of protein. Tap one to add it.`);
     setAiItems(items);
   };
   const row = (item, key) => {
@@ -300,7 +310,7 @@ export function HealthSync({ theme }) {
       <PrimaryBtn theme={theme} onClick={() => fileRef.current && fileRef.current.click()} disabled={busy} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, marginBottom: 8 }}>
         <ImageIcon size={15} /> {busy ? "Reading screenshot…" : "Import from watch app screenshot"}
       </PrimaryBtn>
-      {note && <div style={{ fontSize: 12, color: theme.accent, marginBottom: 8 }}>{note}</div>}
+      {note && <AiSays theme={theme} text={note} style={{ marginBottom: 8 }} />}
       <ErrorText>{error}</ErrorText>
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 10 }}>
@@ -351,6 +361,7 @@ export function ScanExercise({ theme, dayName, onAdd }) {
   const [sets, setSets] = useState(3);
   const [reps, setReps] = useState(10);
   const [added, setAdded] = useState(false);
+  const [say, setSay] = useState("");
   const photo = usePhoto();
   const inputStyle = inputStyleBase(theme);
 
@@ -360,10 +371,11 @@ export function ScanExercise({ theme, dayName, onAdd }) {
     setBusy(false);
     if (!res.ok) { setError(res.error); return; }
     setResult(res.data);
+    if (res.data && res.data.name) setSay(`This looks like ${res.data.name}. ${res.data.muscles ? "It works your " + (Array.isArray(res.data.muscles) ? res.data.muscles.join(", ") : res.data.muscles) + ". " : ""}I suggest ${clampInt(res.data.sets, 1, 10, 3)} sets of ${clampInt(res.data.reps, 1, 60, 10)} reps. You can change them before adding.`);
     setSets(clampInt(res.data?.sets, 1, 10, 3)); setReps(clampInt(res.data?.reps, 1, 60, 10));
   };
   const onPhoto = (b64) => { setImg(b64); setPreview(`data:image/jpeg;base64,${b64}`); setResult(null); analyze(b64); };
-  const reset = () => { setImg(null); setPreview(null); setResult(null); setError(""); setAdded(false); };
+  const reset = () => { setSay(""); setImg(null); setPreview(null); setResult(null); setError(""); setAdded(false); };
 
   if (!open) return <button onClick={() => setOpen(true)} style={dashedBtn(theme)}><Camera size={14} /> Scan equipment / exercise with AI camera</button>;
 
@@ -381,6 +393,7 @@ export function ScanExercise({ theme, dayName, onAdd }) {
           </div>
         )}
         <ErrorText>{error}</ErrorText>
+        <AiSays theme={theme} text={say} />
         {result && result.question && !busy && <OptionButtons theme={theme} question={result.question} options={result.options} onPick={(o) => analyze(img, o)} />}
         {result && !busy && result.name && (
           <div style={{ background: theme.surface2, borderRadius: 10, padding: 10, display: "flex", flexDirection: "column", gap: 8 }}>
@@ -431,6 +444,7 @@ function ChatThread({ theme, task, placeholder, quick, context, subject, allowIm
     setBusy(false);
     if (!res.ok) { setError(res.error); return; }
     setThread((th) => [...th, { role: "assistant", text: res.text || "…" }]);
+    speakAI(res.text);
   };
 
   return (
@@ -537,7 +551,7 @@ export function SmartFocus({ theme, distractionsToday, onDistraction }) {
     }
   };
 
-  const raiseAlert = (a) => { s.alertOpen = true; s.lastAlertAt = Date.now(); setAlertBox(a); if (s.ka) s.ka.alarm(); else beep(); };
+  const raiseAlert = (a) => { s.alertOpen = true; s.lastAlertAt = Date.now(); setAlertBox(a); if (s.ka) s.ka.alarm(); else beep(); setTimeout(() => speakAI(a.kind === "ask" ? a.question : a.message), 1500); };
   const distract = (kind, extraMsg) => {
     if (s.alertOpen || Date.now() - s.lastAlertAt < 60000) return;
     s.bad = 0;
@@ -708,7 +722,7 @@ function speak(text) {
 const FORM_COLOR = { good: "#2fb344", fix: "#f59f00", rest: "#8a8f9c", away: "#8a8f9c", phone: "#e5484d", unclear: "#8a8f9c" };
 const FORM_LABEL = { good: "Good form", fix: "Fix this", rest: "Resting", away: "Not in view", phone: "On phone", unclear: "Can't see well" };
 
-export function WorkoutCoach({ theme, defaultExercise }) {
+export function WorkoutCoachAI({ theme, defaultExercise }) {
   const [askConsent, setAskConsent] = useState(false);
   const [running, setRunning] = useState(false);
   const [consent, setConsent] = useState(false);
@@ -891,6 +905,7 @@ export function HabitPlanner({ theme, ctx, habits, addHabits }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [list, setList] = useState([]);
+  const [say, setSay] = useState("");
   const inputStyle = inputStyleBase(theme);
   const validTime = (t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(t));
 
@@ -902,6 +917,7 @@ export function HabitPlanner({ theme, ctx, habits, addHabits }) {
     const items = (Array.isArray(res.data && res.data.habits) ? res.data.habits : []).slice(0, 8)
       .map((h, i) => ({ key: i, name: String(h.name || "").slice(0, 40), time: validTime(h.time) ? h.time : "" })).filter((h) => h.name);
     if (!items.length) setError("AI didn't return any habits. Try again.");
+    else setSay(`Here are ${items.length} habits for you: ${items.slice(0, 4).map((h) => h.name).join(", ")}${items.length > 4 ? " and more" : ""}. Change any name or time, remove the ones you do not want, then add them.`);
     setList(items);
   };
   return (
@@ -918,8 +934,9 @@ export function HabitPlanner({ theme, ctx, habits, addHabits }) {
           <QuestionSet theme={theme} questions={HABIT_QS} answers={answers} setAnswers={setAnswers} extra={goals} setExtra={setGoals} extraLabel="Anything else? e.g. exam in March, want to quit junk food" />
           <PrimaryBtn theme={theme} onClick={generate} disabled={busy}>{busy ? "Building…" : "Generate"}</PrimaryBtn>
           <ErrorText>{error}</ErrorText>
+          {list.length > 0 && <AiSays theme={theme} text={say} />}
           {list.map((h) => (
-            <div key={h.key} style={{ display: "flex", gap: 6, alignItems: "center", background: theme.surface2, borderRadius: 10, padding: 8 }}>
+            <div key={h.key} style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", background: theme.surface2, borderRadius: 10, padding: 8 }}>
               <input style={{ ...inputStyle, flex: 1 }} value={h.name} onChange={(e) => setList(list.map((x) => x.key === h.key ? { ...x, name: e.target.value } : x))} />
               <TimeInput theme={theme} value={h.time} onChange={(v) => setList(list.map((x) => x.key === h.key ? { ...x, time: v } : x))} />
               <IconBtn theme={theme} danger onClick={() => setList(list.filter((x) => x.key !== h.key))}><X size={12} /></IconBtn>
@@ -964,6 +981,7 @@ export function AiWeekPlanner({ theme, ctx, plan, savePlan }) {
   const [preview, setPreview] = useState(null);
   const [sel, setSel] = useState({});        // "Mon:0" -> true
   const [added, setAdded] = useState({});    // day -> true
+  const [say, setSay] = useState("");
   const inputStyle = inputStyleBase(theme);
 
   const generate = async () => {
@@ -976,6 +994,8 @@ export function AiWeekPlanner({ theme, ctx, plan, savePlan }) {
     const all = {};
     DAY_KEYS.forEach((d) => norm[d].exercises.forEach((_, i) => { all[`${d}:${i}`] = true; }));
     setSel(all); setPreview(norm);
+    const dn = DAY_KEYS.filter((d) => norm[d].exercises.length);
+    setSay(`Your week is ready: ${dn.length} training day${dn.length === 1 ? "" : "s"}, ${dn.map((d) => `${d} ${norm[d].name}`).slice(0, 5).join(", ")}. You can edit any exercise, sets or reps, then add all, only the ticked ones, or one day at a time.`);
   };
 
   const addPicked = (onlyDay, all) => {
@@ -994,6 +1014,13 @@ export function AiWeekPlanner({ theme, ctx, plan, savePlan }) {
     });
     savePlan(merged); setAdded(newAdded);
   };
+  const editEx = (d, i, patch) => setPreview({ ...preview, [d]: { ...preview[d], exercises: preview[d].exercises.map((e, j) => (j === i ? { ...e, ...patch } : e)) } });
+  const delEx = (d, i) => {
+    const ex = preview[d].exercises.filter((_, j) => j !== i);
+    const ns = { ...sel }; preview[d].exercises.forEach((_, j) => { delete ns[`${d}:${j}`]; }); ex.forEach((_, j) => { ns[`${d}:${j}`] = !!sel[`${d}:${j >= i ? j + 1 : j}`]; });
+    setSel(ns); setPreview({ ...preview, [d]: { ...preview[d], exercises: ex } });
+  };
+  const addEx = (d) => { const n = preview[d].exercises.length; setSel({ ...sel, [`${d}:${n}`]: true }); setPreview({ ...preview, [d]: { ...preview[d], exercises: [...preview[d].exercises, { name: "New exercise", sets: 3, reps: 10 }] } }); };
   const toggleIn = (list, setList, v, single) => setList(list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
   const pickStyle = (v) => {
     if (v === "Mix it up" || v === "All styles") { setStyles([v]); return; }
@@ -1049,6 +1076,7 @@ export function AiWeekPlanner({ theme, ctx, plan, savePlan }) {
 
           {preview && (
             <>
+              <AiSays theme={theme} text={say} />
               <div style={{ display: "flex", gap: 8 }}>
                 <PrimaryBtn theme={theme} style={{ flex: 1 }} onClick={() => { selectAll(true); addPicked(null, true); }}>Add all</PrimaryBtn>
                 <GhostBtn theme={theme} style={{ flex: 1 }} disabled={!tickedCount} onClick={() => addPicked(null)}>Add ticked ({tickedCount})</GhostBtn>
@@ -1063,11 +1091,16 @@ export function AiWeekPlanner({ theme, ctx, plan, savePlan }) {
                       <GhostBtn theme={theme} disabled={!on || added[d]} onClick={() => addPicked(d)} style={{ padding: "4px 10px", fontSize: 11 }}>{added[d] ? "Added ✓" : "Add day"}</GhostBtn>
                     </div>
                     {preview[d].exercises.map((e, i) => (
-                      <label key={i} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12, color: theme.text, padding: "2px 0", cursor: "pointer" }}>
+                      <div key={i} style={{ display: "flex", gap: 6, alignItems: "center", padding: "3px 0" }}>
                         <input type="checkbox" checked={!!sel[`${d}:${i}`]} onChange={(ev) => setSel({ ...sel, [`${d}:${i}`]: ev.target.checked })} />
-                        <span style={{ flex: 1 }}>{e.name}</span><span style={{ color: theme.muted }}>{e.sets}×{e.reps}</span>
-                      </label>
+                        <input style={{ ...inputStyle, flex: 1, minWidth: 0, padding: "5px 8px", fontSize: 12 }} value={e.name} onChange={(ev) => editEx(d, i, { name: ev.target.value })} />
+                        <input style={{ ...inputStyle, width: 42, padding: "5px 4px", fontSize: 12, textAlign: "center" }} type="number" value={e.sets} onChange={(ev) => editEx(d, i, { sets: Number(ev.target.value) })} />
+                        <span style={{ color: theme.muted, fontSize: 12 }}>×</span>
+                        <input style={{ ...inputStyle, width: 42, padding: "5px 4px", fontSize: 12, textAlign: "center" }} type="number" value={e.reps} onChange={(ev) => editEx(d, i, { reps: Number(ev.target.value) })} />
+                        <IconBtn theme={theme} danger onClick={() => delEx(d, i)}><X size={12} /></IconBtn>
+                      </div>
                     ))}
+                    <button onClick={() => addEx(d)} style={{ background: "none", border: "none", color: theme.accent, fontSize: 12, fontWeight: 700, cursor: "pointer", padding: "4px 0" }}>+ Add exercise</button>
                   </div>
                 );
               })}
@@ -1113,6 +1146,8 @@ export function TimetableCard({ theme, ctx, plan, onTick, onSaved }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(null);
+  const [draft, setDraft] = useState(null);
+  const [say, setSay] = useState("");
   const [selDay, setSelDay] = useState(todayKey());
   const [done, setDone] = useState([]);
   const date = isoDay(0);
@@ -1137,8 +1172,19 @@ export function TimetableCard({ theme, ctx, plan, onTick, onSaved }) {
     if (!res.ok) { setError(res.error); return; }
     const week = normalizeWeek(res.data && res.data.week);
     if (!week) { setError("The timetable wasn't usable. Try again."); return; }
-    const next = { week, summary: String((res.data && res.data.summary) || "").slice(0, 200), createdAt: Date.now() };
-    setSaved(next); saveJSON("timetable", next); onSaved && onSaved(next); setOpen(false);
+    const summary = String((res.data && res.data.summary) || "").slice(0, 200);
+    setDraft(week); setOpen(false); setSelDay(todayKey());
+    setSay(`Your timetable is ready. ${summary} Look through each day, change any time, title or type, add or remove blocks, then press Save.`);
+  };
+  const updBlock = (i, patch) => setDraft({ ...draft, [selDay]: draft[selDay].map((b, j) => (j === i ? { ...b, ...patch } : b)) });
+  const delBlock = (i) => setDraft({ ...draft, [selDay]: draft[selDay].filter((_, j) => j !== i) });
+  const addBlock = () => setDraft({ ...draft, [selDay]: [...(draft[selDay] || []), { start: "09:00", end: "10:00", title: "New block", kind: "free" }] });
+  const copyDay = (d) => setDraft({ ...draft, [d]: (draft[selDay] || []).map((b) => ({ ...b })) });
+  const saveDraft = () => {
+    const week = {};
+    DAY_KEYS.forEach((d) => { week[d] = (draft[d] || []).filter((b) => TIME_RE.test(b.start) && TIME_RE.test(b.end) && String(b.title || "").trim()).map((b) => ({ start: b.start, end: b.end, title: String(b.title).trim().slice(0, 80), kind: KINDS.includes(b.kind) ? b.kind : "free" })).sort((a, b) => a.start.localeCompare(b.start)).slice(0, 30); });
+    const next = { week, summary: (saved && saved.summary) || "", createdAt: Date.now() };
+    setSaved(next); saveJSON("timetable", next); onSaved && onSaved(next); setDraft(null); setSay("");
   };
 
   const key = (b) => `${b.start}|${b.title}`;
@@ -1147,13 +1193,14 @@ export function TimetableCard({ theme, ctx, plan, onTick, onSaved }) {
     const next = on ? [...done, k] : done.filter((x) => x !== k);
     setDone(next); saveJSON(`timetable-log:${date}`, next); onTick && onTick(date, on ? 1 : -1);
   };
-  const dayBlocks = (saved && saved.week && saved.week[selDay]) || [];
+  const weekView = draft || (saved && saved.week);
+  const dayBlocks = (weekView && weekView[selDay]) || [];
   const kindColor = (k) => ({ study: theme.accent, class: theme.accent2, workout: theme.accent3, meal: theme.accent4 || theme.accent2 }[k] || theme.muted);
   const isToday = selDay === todayKey();
 
   return (
     <Card theme={theme}>
-      <SectionTitle theme={theme} icon={CalendarClock} right={<GhostBtn theme={theme} onClick={() => setOpen(!open)} style={{ padding: "4px 10px", fontSize: 11 }}>{open ? "Close" : saved ? "Rebuild" : "Build"}</GhostBtn>}>Timetable</SectionTitle>
+      <SectionTitle theme={theme} icon={CalendarClock} right={<div style={{ display: "flex", gap: 6 }}>{saved && !draft && <GhostBtn theme={theme} onClick={() => setDraft(JSON.parse(JSON.stringify(saved.week)))} style={{ padding: "4px 10px", fontSize: 11 }}>Edit</GhostBtn>}<GhostBtn theme={theme} onClick={() => setOpen(!open)} style={{ padding: "4px 10px", fontSize: 11 }}>{open ? "Close" : saved ? "Rebuild" : "Build"}</GhostBtn></div>}>Timetable</SectionTitle>
       {open && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 12 }}>
           <div style={{ display: "flex", gap: 8 }}>
@@ -1184,13 +1231,41 @@ export function TimetableCard({ theme, ctx, plan, onTick, onSaved }) {
           <ErrorText>{error}</ErrorText>
         </div>
       )}
-      {saved && saved.week ? (
+      {draft && <AiSays theme={theme} text={say} style={{ marginBottom: 8 }} />}
+      {weekView ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 2 }}>
             {DAY_KEYS.map((d) => <Pill key={d} theme={theme} active={selDay === d} onClick={() => setSelDay(d)} style={{ padding: "6px 12px", fontSize: 12 }}>{d}{d === todayKey() ? " •" : ""}</Pill>)}
           </div>
           {dayBlocks.length === 0 && <div style={{ fontSize: 13, color: theme.muted }}>Nothing scheduled.</div>}
-          {dayBlocks.map((b, i) => {
+          {draft && dayBlocks.map((b, i) => (
+            <div key={i} style={{ background: theme.surface2, borderRadius: 10, padding: 8, display: "flex", flexDirection: "column", gap: 6 }}>
+              <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                <TimeInput theme={theme} value={b.start} onChange={(v) => updBlock(i, { start: v })} />
+                <span style={{ color: theme.muted }}>–</span>
+                <TimeInput theme={theme} value={b.end} onChange={(v) => updBlock(i, { end: v })} />
+                <IconBtn theme={theme} danger onClick={() => delBlock(i)}><X size={12} /></IconBtn>
+              </div>
+              <div style={{ display: "flex", gap: 6 }}>
+                <input style={{ ...inputStyle, flex: 1, minWidth: 0 }} value={b.title} onChange={(e) => updBlock(i, { title: e.target.value })} />
+                <select style={{ ...inputStyle, width: 92 }} value={b.kind} onChange={(e) => updBlock(i, { kind: e.target.value })}>{KINDS.map((k) => <option key={k}>{k}</option>)}</select>
+              </div>
+            </div>
+          ))}
+          {draft && (
+            <>
+              <button onClick={addBlock} style={{ background: "none", border: `1px dashed ${theme.border}`, color: theme.accent, borderRadius: 10, padding: "8px", fontSize: 12, fontWeight: 700, cursor: "pointer" }}>+ Add block to {selDay}</button>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                <span style={{ fontSize: 11, color: theme.muted }}>Copy {selDay} to:</span>
+                {DAY_KEYS.filter((d) => d !== selDay).map((d) => <Pill key={d} theme={theme} onClick={() => copyDay(d)} style={{ padding: "3px 9px", fontSize: 11 }}>{d}</Pill>)}
+              </div>
+              <div style={{ display: "flex", gap: 8 }}>
+                <PrimaryBtn theme={theme} style={{ flex: 1 }} onClick={saveDraft}>Save timetable</PrimaryBtn>
+                <GhostBtn theme={theme} onClick={() => { setDraft(null); setSay(""); }}>Cancel</GhostBtn>
+              </div>
+            </>
+          )}
+          {!draft && dayBlocks.map((b, i) => {
             const tickable = isToday && TICK_KINDS.includes(b.kind); const on = done.includes(key(b));
             return (
               <div key={i} onClick={tickable ? () => toggle(b) : undefined} style={{ display: "flex", gap: 10, alignItems: "center", padding: "7px 10px", borderRadius: 10, background: theme.surface2, cursor: tickable ? "pointer" : "default", opacity: on ? 0.6 : 1 }}>
@@ -1209,6 +1284,8 @@ export function TimetableCard({ theme, ctx, plan, onTick, onSaved }) {
 }
 
 /* ======================= AI inside the Train tab ======================= */
+export function WorkoutCoach(props) { return <PoseCoach {...props} Fallback={WorkoutCoachAI} Consent={CameraConsent} />; }
+
 export function WorkoutAI({ theme, ctx, plan, savePlan, exerciseName }) {
   return (
     <>

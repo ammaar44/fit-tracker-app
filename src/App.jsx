@@ -2,11 +2,13 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from "react"
 import {
   Dumbbell, Droplets, Utensils, BarChart2, Settings, Plus, Trash2, Check, X, Flame, Award,
   TrendingUp, Target, Repeat, StickyNote, Timer, Smile, MoreHorizontal, Play, Pause,
-  RotateCcw, ChevronRight, CheckSquare, Square, Minus, Bell, Sparkles, Camera, Watch,
+  RotateCcw, ChevronRight, CheckSquare, Square, Minus, Bell, Sparkles, Camera, Watch, Volume2, VolumeX,
 } from "lucide-react";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from "recharts";
 import { TimeInput, fmt12 } from "./ui";
 import MusicPlayer from "./Music";
+import TabGuide, { GUIDES } from "./Guide";
+import { useVoice } from "./lib/voice";
 import { useLocalReminders } from "./lib/localReminders";
 
 const THEMES = {
@@ -340,7 +342,7 @@ export default function App() {
 
   const saveMood = (emoji, note) => { const next = { emoji, note }; setMood(next); saveJSON(`mood:${date}`, next); };
   const logDistractions = (n = 1) => setFocusLog((prev) => { const next = { ...prev, distractions: (prev.distractions || 0) + n }; saveJSON(`focus-log:${date}`, next); return next; });
-  const logFocusSession = (minutes) => { const next = { ...focusLog, sessions: focusLog.sessions + 1, minutes: focusLog.minutes + minutes }; setFocusLog(next); saveJSON(`focus-log:${date}`, next); };
+  const logFocusSession = (minutes, countSession = true) => setFocusLog((prev) => { const next = { ...prev, sessions: (prev.sessions || 0) + (countSession ? 1 : 0), minutes: Math.round(((prev.minutes || 0) + minutes) * 100) / 100 }; saveJSON(`focus-log:${date}`, next); return next; });
 
   const loadStats = useCallback(async (range) => {
     const days = range === "week" ? 7 : 30;
@@ -377,16 +379,28 @@ export default function App() {
     return s;
   }, [statsData]);
 
-  // Auto diary note: if you wrote no note today, AI writes one from today's data (you can edit it).
+  const [voiceOn, setVoiceOn] = useVoice();
+  const [guideSeen, setGuideSeen] = useState(null);
+  const [guideTab, setGuideTab] = useState(null);
+  useEffect(() => { (async () => setGuideSeen((await loadJSON("guide-seen", {})) || {}))(); }, []);
+  useEffect(() => { if (loaded && guideSeen && !guideTab && GUIDES[tab] && !guideSeen[tab]) setGuideTab(tab); }, [tab, loaded, guideSeen, guideTab]);
+  const closeGuide = () => { const next = { ...(guideSeen || {}), [guideTab]: true }; setGuideSeen(next); saveJSON("guide-seen", next); setGuideTab(null); };
+  const replayGuides = () => { setGuideSeen({}); saveJSON("guide-seen", {}); setShowSettings(false); setGuideTab(null); };
+  const [visited, setVisited] = useState({ today: true });
+  useEffect(() => { setVisited((v) => (v[tab] ? v : { ...v, [tab]: true })); }, [tab]);
+  const [noteTick, setNoteTick] = useState(0);
+  useEffect(() => { const t = setInterval(() => setNoteTick((x) => x + 1), 10 * 60000); return () => clearInterval(t); }, []);
+  // Auto diary note (all day, updates as your day changes): if you wrote no note today, AI writes one from today's data (you can edit it).
   useEffect(() => {
     if (!loaded || noteRunRef.current) return;
-    if (!(tab === "notes" || new Date().getHours() >= 20)) return;
     const snap = aiCtxRef.current && aiCtxRef.current.snapshot; if (!snap) return;
     const dayOf = (n) => n.day || new Date(Number(String(n.id).replace(/^n/, "")) || 0).toISOString().slice(0, 10);
     const todays = notesRef.current.filter(n => dayOf(n) === date);
     if (todays.some(n => !n.auto)) return;
     const auto = todays.find(n => n.auto);
     if (auto && (auto.edited || Date.now() - (auto.updatedAt || 0) < 30 * 60000)) return;
+    const sig = JSON.stringify([snap.meals.length, snap.water && snap.water.ml, snap.todaysWorkout && snap.todaysWorkout.done, snap.habits && snap.habits.done, snap.mood, (snap.focusToday && snap.focusToday.minutes) || 0]);
+    if (auto && auto.sig === sig) return;
     const hasData = snap.meals.length || (snap.water && snap.water.ml) || (snap.todaysWorkout && snap.todaysWorkout.done) || (snap.habits && snap.habits.done) || snap.mood;
     if (!hasData) return;
     noteRunRef.current = true; setNoteBusy(true);
@@ -396,13 +410,13 @@ export default function App() {
       if (d && d.content) {
         const base = notesRef.current; let next;
         const cur = base.find(n => n.auto && dayOf(n) === date && !n.edited);
-        if (cur) next = base.map(n => n.id === cur.id ? { ...n, title: String(d.title || "Today").slice(0, 60), content: String(d.content).slice(0, 2000), updatedAt: Date.now() } : n);
-        else next = [{ id: `n${Date.now()}`, title: String(d.title || "Today").slice(0, 60), content: String(d.content).slice(0, 2000), auto: true, day: date, updatedAt: Date.now() }, ...base];
+        if (cur) next = base.map(n => n.id === cur.id ? { ...n, title: String(d.title || "Today").slice(0, 60), content: String(d.content).slice(0, 2000), updatedAt: Date.now(), sig } : n);
+        else next = [{ id: `n${Date.now()}`, title: String(d.title || "Today").slice(0, 60), content: String(d.content).slice(0, 2000), auto: true, day: date, updatedAt: Date.now(), sig }, ...base];
         setNotes(next); saveJSON("notes", next);
       }
       setNoteBusy(false); noteRunRef.current = false;
     })();
-  }, [tab, loaded]); // eslint-disable-line
+  }, [tab, loaded, noteTick, date]); // eslint-disable-line
 
   if (!loaded) {
     return <div style={{ minHeight: 500, display: "flex", alignItems: "center", justifyContent: "center", background: theme.bg, color: theme.text, fontFamily: "Inter, sans-serif" }}>Loading your tracker…</div>;
@@ -479,41 +493,43 @@ export default function App() {
             </div>
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
               {streak > 0 && <div style={{ display: "flex", alignItems: "center", gap: 4, background: theme.surface2, padding: "6px 10px", borderRadius: theme.pill, fontSize: 12, fontWeight: 700 }}><Flame size={14} color={theme.accent} /> {streak}</div>}
+              <IconBtn theme={theme} onClick={() => setVoiceOn(!voiceOn)}>{voiceOn ? <Volume2 size={16} /> : <VolumeX size={16} />}</IconBtn>
               <IconBtn theme={theme} onClick={() => setShowSettings(true)}><Settings size={16} /></IconBtn>
             </div>
           </div>
 
           <div style={{ padding: "0 18px 24px" }}>
-            {tab === "today" && (
+            <Pane on={tab === "today"} seen={visited.today}>
               <TodayTab theme={theme} todaysPlan={todaysPlan} workoutLog={workoutLog} toggleExercise={toggleExercise}
                 workoutPct={workoutPct} waterPct={waterPct} mealPct={mealPct} habitPct={habitPct}
                 habits={habits} habitLog={habitLog} toggleHabit={toggleHabit}
                 tasks={tasks} toggleTask={toggleTask}
                 mood={mood} saveMood={saveMood}
                 goToTab={setTab} warnings={warnings} goals={goals} goalAuto={goalAuto} />
-            )}
-            {tab === "train" && <WorkoutsTab theme={theme} plan={plan} savePlan={savePlan} dayKey={dayKey} aiCtx={aiCtx} />}
-            {tab === "fuel" && (
+            </Pane>
+            <Pane on={tab === "train"} seen={visited.train}><WorkoutsTab theme={theme} plan={plan} savePlan={savePlan} dayKey={dayKey} aiCtx={aiCtx} /></Pane>
+            <Pane on={tab === "fuel"} seen={visited.fuel}>
               <FuelTab theme={theme} meals={meals} addMeal={addMeal} addMeals={addMeals} deleteMeal={deleteMeal} caloriesToday={caloriesToday} calorieGoal={calorieGoal}
                 water={water} waterGoal={waterGoal} addWater={addWater} resetWater={resetWater} />
-            )}
-            {tab === "stats" && <StatsTab theme={theme} statsRange={statsRange} setStatsRange={setStatsRange} statsData={statsData} streak={streak} calorieGoal={calorieGoal} waterGoal={waterGoal} warnings={warnings} />}
-            {tab === "habits" && <HabitsTab theme={theme} habits={habits} habitLog={habitLog} toggleHabit={toggleHabit} addHabit={addHabit} addHabits={addHabits} updateHabit={updateHabit} deleteHabit={deleteHabit} aiCtx={aiCtx} plan={plan} bumpRoutine={bumpRoutine} setTimetable={setTimetable} />}
-            {tab === "goals" && <GoalsTab theme={theme} goals={goals} addGoal={addGoal} updateGoal={updateGoal} deleteGoal={deleteGoal} goalAuto={goalAuto} />}
-            {tab === "tasks" && <TasksTab theme={theme} tasks={tasks} addTask={addTask} toggleTask={toggleTask} cycleTaskPriority={cycleTaskPriority} updateTask={updateTask} deleteTask={deleteTask} />}
-            {tab === "notes" && <NotesTab theme={theme} notes={notes} addNote={addNote} updateNote={updateNote} deleteNote={deleteNote} noteBusy={noteBusy} />}
-            <div style={{ display: tab === "focus" ? "block" : "none" }}><FocusTab theme={theme} focusLog={focusLog} logFocusSession={logFocusSession} logDistractions={logDistractions} /></div>
-            {tab === "mood" && <MoodTab theme={theme} mood={mood} saveMood={saveMood} />}
-            {tab === "ai" && <AiTab theme={theme} ctx={aiCtx} />}
-            {tab === "health" && <HealthTab theme={theme} />}
+            </Pane>
+            <Pane on={tab === "stats"} seen={visited.stats}><StatsTab theme={theme} statsRange={statsRange} setStatsRange={setStatsRange} statsData={statsData} streak={streak} calorieGoal={calorieGoal} waterGoal={waterGoal} warnings={warnings} /></Pane>
+            <Pane on={tab === "habits"} seen={visited.habits}><HabitsTab theme={theme} habits={habits} habitLog={habitLog} toggleHabit={toggleHabit} addHabit={addHabit} addHabits={addHabits} updateHabit={updateHabit} deleteHabit={deleteHabit} aiCtx={aiCtx} plan={plan} bumpRoutine={bumpRoutine} setTimetable={setTimetable} /></Pane>
+            <Pane on={tab === "goals"} seen={visited.goals}><GoalsTab theme={theme} goals={goals} addGoal={addGoal} updateGoal={updateGoal} deleteGoal={deleteGoal} goalAuto={goalAuto} /></Pane>
+            <Pane on={tab === "tasks"} seen={visited.tasks}><TasksTab theme={theme} tasks={tasks} addTask={addTask} toggleTask={toggleTask} cycleTaskPriority={cycleTaskPriority} updateTask={updateTask} deleteTask={deleteTask} /></Pane>
+            <Pane on={tab === "notes"} seen={visited.notes}><NotesTab theme={theme} notes={notes} addNote={addNote} updateNote={updateNote} deleteNote={deleteNote} noteBusy={noteBusy} /></Pane>
+            <Pane on={tab === "focus"} seen={visited.focus}><FocusTab theme={theme} focusLog={focusLog} logFocusSession={logFocusSession} logDistractions={logDistractions} /></Pane>
+            <Pane on={tab === "mood"} seen={visited.mood}><MoodTab theme={theme} mood={mood} saveMood={saveMood} /></Pane>
+            <Pane on={tab === "ai"} seen={visited.ai}><AiTab theme={theme} ctx={aiCtx} /></Pane>
+            <Pane on={tab === "health"} seen={visited.health}><HealthTab theme={theme} /></Pane>
           </div>
         </div>
       </div>
 
       <MusicPlayer theme={theme} />
+      {guideTab && <TabGuide theme={theme} tabKey={guideTab} onClose={closeGuide} />}
 
       {showSettings && (
-        <SettingsPanel theme={theme} themeKey={themeKey} changeTheme={changeTheme} customAccent={customAccent} changeAccent={changeAccent} waterGoal={waterGoal} changeWaterGoal={changeWaterGoal}
+        <SettingsPanel voiceOn={voiceOn} setVoiceOn={setVoiceOn} onReplayGuides={replayGuides} theme={theme} themeKey={themeKey} changeTheme={changeTheme} customAccent={customAccent} changeAccent={changeAccent} waterGoal={waterGoal} changeWaterGoal={changeWaterGoal}
           calorieGoal={calorieGoal} changeCalorieGoal={changeCalorieGoal} profile={profile} onEditProfile={() => setShowProfileModal(true)}
           hiddenTabs={hiddenTabs} toggleTabVisibility={toggleTabVisibility}
           parentEmail={parentEmail} changeParentEmail={changeParentEmail}
@@ -1046,21 +1062,48 @@ function NotesTab({ theme, notes, addNote, updateNote, deleteNote, noteBusy }) {
 }
 
 /* ---------- FOCUS TIMER ---------- */
+// Tabs stay mounted after you first open them, so anything in progress (AI building, camera, timers) keeps running when you switch tabs.
+function Pane({ on, seen, children }) {
+  if (!seen && !on) return null;
+  return <div style={{ display: on ? "block" : "none" }}>{children}</div>;
+}
+
 function FocusTab({ theme, focusLog, logFocusSession, logDistractions }) {
   const [duration, setDuration] = useState(25);
   const [remaining, setRemaining] = useState(25 * 60);
   const [running, setRunning] = useState(false);
-  const durRef = useRef(duration);
-  durRef.current = duration;
+  const durRef = useRef(duration); durRef.current = duration;
+  const remRef = useRef(remaining); remRef.current = remaining;
+  const loggedRef = useRef(0);   // seconds of this run already saved
+  const endRef = useRef(0);      // when the timer should hit zero
+  const logRef = useRef(logFocusSession); logRef.current = logFocusSession;
 
+  // Save the time you actually focused, even if you stop early.
+  const flush = (session) => {
+    const elapsed = durRef.current * 60 - remRef.current;
+    const extra = elapsed - loggedRef.current;
+    if (extra > 0 || session) { logRef.current(Math.max(0, extra) / 60, !!session); loggedRef.current = elapsed; }
+  };
   useEffect(() => {
     if (!running) return;
-    if (remaining <= 0) { setRunning(false); logFocusSession(durRef.current); return; }
-    const t = setTimeout(() => setRemaining(r => r - 1), 1000);
-    return () => clearTimeout(t);
-  }, [running, remaining, logFocusSession]);
+    endRef.current = Date.now() + remRef.current * 1000;
+    const t = setInterval(() => {
+      const left = Math.max(0, Math.round((endRef.current - Date.now()) / 1000));
+      remRef.current = left; setRemaining(left);
+      if (left <= 0) { clearInterval(t); setRunning(false); flush(true); loggedRef.current = 0; return; }
+      if (durRef.current * 60 - left - loggedRef.current >= 60) flush(false);
+    }, 500);
+    return () => clearInterval(t);
+  }, [running]); // eslint-disable-line
+  useEffect(() => {
+    const onHide = () => { if (document.hidden) flush(false); };
+    document.addEventListener("visibilitychange", onHide); window.addEventListener("pagehide", onHide);
+    return () => { document.removeEventListener("visibilitychange", onHide); window.removeEventListener("pagehide", onHide); };
+  }, []); // eslint-disable-line
+  const pauseToggle = () => { if (running) { flush(false); setRunning(false); return; } if (remRef.current <= 0) { remRef.current = durRef.current * 60; setRemaining(remRef.current); loggedRef.current = 0; } setRunning(true); };
+  const resetTimer = () => { flush(false); loggedRef.current = 0; setRunning(false); setRemaining(durRef.current * 60); remRef.current = durRef.current * 60; };
 
-  const setPreset = (m) => { if (running) return; setDuration(m); setRemaining(m * 60); };
+  const setPreset = (m) => { if (running) return; flush(false); loggedRef.current = 0; setDuration(m); durRef.current = m; setRemaining(m * 60); remRef.current = m * 60; };
   const mins = Math.floor(remaining / 60); const secs = remaining % 60;
   const pct = 1 - remaining / (duration * 60);
   const size = 220; const half = size / 2; const r = half - 14; const c = 2 * Math.PI * r;
@@ -1081,14 +1124,14 @@ function FocusTab({ theme, focusLog, logFocusSession, logDistractions }) {
           {[15, 25, 45].map(m => <Pill key={m} theme={theme} active={duration === m} onClick={() => setPreset(m)}>{m} min</Pill>)}
         </div>
         <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
-          <button onClick={() => setRunning(r => !r)} style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 20px", borderRadius: theme.pill, border: "none", background: theme.accent, color: "#fff", fontWeight: 700, cursor: "pointer" }}>{running ? <><Pause size={15} /> Pause</> : <><Play size={15} /> Start</>}</button>
-          <button onClick={() => { setRunning(false); setRemaining(duration * 60); }} style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 16px", borderRadius: theme.pill, border: `1px solid ${theme.border}`, background: "transparent", color: theme.text, fontWeight: 600, cursor: "pointer" }}><RotateCcw size={15} /></button>
+          <button onClick={pauseToggle} style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 20px", borderRadius: theme.pill, border: "none", background: theme.accent, color: "#fff", fontWeight: 700, cursor: "pointer" }}>{running ? <><Pause size={15} /> Pause</> : <><Play size={15} /> Start</>}</button>
+          <button onClick={resetTimer} style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 16px", borderRadius: theme.pill, border: `1px solid ${theme.border}`, background: "transparent", color: theme.text, fontWeight: 600, cursor: "pointer" }}><RotateCcw size={15} /></button>
         </div>
       </Card>
       <Card theme={theme} style={{ width: "100%", textAlign: "center" }}>
         <div style={{ display: "flex", justifyContent: "space-around" }}>
           <div><div className="sg" style={{ fontSize: 20, fontWeight: 700 }}>{focusLog.sessions}</div><div style={{ fontSize: 11, color: theme.muted }}>Sessions today</div></div>
-          <div><div className="sg" style={{ fontSize: 20, fontWeight: 700 }}>{focusLog.minutes}</div><div style={{ fontSize: 11, color: theme.muted }}>Minutes today</div></div>
+          <div><div className="sg" style={{ fontSize: 20, fontWeight: 700 }}>{Math.round(focusLog.minutes || 0)}</div><div style={{ fontSize: 11, color: theme.muted }}>Minutes today</div></div>
         </div>
       </Card>
       <SmartFocus theme={theme} distractionsToday={focusLog.distractions || 0} onDistraction={logDistractions} />
@@ -1184,7 +1227,7 @@ function StatsTab({ theme, statsRange, setStatsRange, statsData, streak, calorie
 }
 
 /* ---------- SETTINGS ---------- */
-function SettingsPanel({ theme, themeKey, changeTheme, customAccent, changeAccent, waterGoal, changeWaterGoal, calorieGoal, changeCalorieGoal, hiddenTabs, toggleTabVisibility, parentEmail, changeParentEmail, notifPermission, enablePushNotifications, onClose }) {
+function SettingsPanel({ voiceOn, setVoiceOn, onReplayGuides, theme, themeKey, changeTheme, customAccent, changeAccent, waterGoal, changeWaterGoal, calorieGoal, changeCalorieGoal, hiddenTabs, toggleTabVisibility, parentEmail, changeParentEmail, notifPermission, enablePushNotifications, onClose }) {
   const inputStyle = inputStyleBase(theme);
   const [emailDraft, setEmailDraft] = useState(parentEmail || "");
   const [savedMsg, setSavedMsg] = useState("");
@@ -1218,6 +1261,11 @@ function SettingsPanel({ theme, themeKey, changeTheme, customAccent, changeAccen
           <div style={{ flex: 1 }}><div style={{ fontSize: 12, fontWeight: 700, color: theme.muted, marginBottom: 6 }}>Daily calorie goal</div><input style={inputStyle} type="number" value={calorieGoal} onChange={e => changeCalorieGoal(Number(e.target.value))} /></div>
         </div>
 
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "4px 0 10px" }}>
+          <div style={{ fontSize: 13, fontWeight: 600 }}>AI voice (reads answers aloud)</div>
+          <ToggleSwitch theme={theme} on={voiceOn} onClick={() => setVoiceOn(!voiceOn)} />
+        </div>
+        <button onClick={onReplayGuides} style={{ width: "100%", background: "transparent", border: `1px solid ${theme.border}`, color: theme.text, borderRadius: 10, padding: "9px", fontSize: 13, fontWeight: 600, cursor: "pointer", marginBottom: 18 }}>Show tab guides again</button>
         <div style={{ fontSize: 12, fontWeight: 700, color: theme.muted, textTransform: "uppercase", marginBottom: 8 }}>App layout</div>
         <div style={{ display: "flex", flexDirection: "column", gap: 2, marginBottom: 18 }}>
           {ALL_NAV_ITEMS.filter(item => item.key !== "today").map(item => {
