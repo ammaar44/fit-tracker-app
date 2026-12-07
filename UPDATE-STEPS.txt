@@ -1,7 +1,7 @@
 Copy everything from this zip into your fit-tracker-app folder, keeping the same folders and exact names (replace old files):
   api\ai.js
   src\App.jsx  src\AiFeatures.jsx  src\NotifySettings.jsx  src\main.jsx  src\ui.jsx  src\Music.jsx
-  NEW: src\Coach.jsx  src\Guide.jsx  src\AiSays.jsx
+  NEW: src\Coach.jsx  src\Guide.jsx  src\AiSays.jsx  src\VoiceInput.jsx
   src\lib\ (existing folder) - NEW files: bgfocus.js  localReminders.js  pose.js  voice.js
 Then in cmd inside that folder:
   git add -A

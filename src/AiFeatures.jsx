@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { Camera, Sparkles, Eye, Send, Check, X, Plus, Dumbbell, CalendarClock, GraduationCap, Image as ImageIcon, Square as StopIcon, Play, Minus, Heart, Footprints, Watch, Search } from "lucide-react";
 import { Card, Pill, IconBtn, SectionTitle, inputStyleBase, dashedBtn, PrimaryBtn, GhostBtn, ErrorText, Label, Popup, InfoButton, TimeInput, fmt12, chime } from "./ui";
 import AiSays from "./AiSays";
+import { VoiceField, MicBtn } from "./VoiceInput";
 import PoseCoach from "./Coach";
 import { speakAI } from "./lib/voice";
 import { createKeepAlive, requestWake, notifyAway, closeAwayNotification, buzzer } from "./lib/bgfocus";
@@ -175,7 +176,7 @@ export function FoodBrowser({ theme, onAdd }) {
     <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 6 }}>
       <select style={inputStyle} value={type} onChange={(e) => setType(e.target.value)}>{["Breakfast", "Lunch", "Dinner", "Snack"].map((t) => <option key={t}>{t}</option>)}</select>
       <div style={{ position: "relative" }}>
-        <input style={{ ...inputStyle, width: "100%", boxSizing: "border-box" }} placeholder="Search any food (e.g. paneer, sushi, shawarma)" value={q} onChange={(e) => { setQ(e.target.value); setAiItems([]); setError(""); setSelected(null); }} />
+        <VoiceField theme={theme} style={{ ...inputStyle, boxSizing: "border-box" }} placeholder="Search any food (e.g. paneer, sushi, shawarma)" value={q} onChange={(v) => { setQ(v); setAiItems([]); setError(""); setSelected(null); }} />
       </div>
       {!searching && (
         <div style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 4 }}>
@@ -474,6 +475,7 @@ function ChatThread({ theme, task, placeholder, quick, context, subject, allowIm
         {allowImage && <IconBtn theme={theme} onClick={photo.open}><Camera size={14} /></IconBtn>}
         <input style={inputStyle} placeholder={placeholder} value={input} onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !busy) send(); }} />
+        <MicBtn theme={theme} value={input} onChange={setInput} />
         <PrimaryBtn theme={theme} disabled={busy || (!input.trim() && !img)} onClick={() => send()} style={{ padding: "9px 12px" }}><Send size={14} /></PrimaryBtn>
       </div>
       {thread.length > 0 && <button onClick={() => { setThread([]); setError(""); }} style={{ alignSelf: "flex-start", background: "none", border: "none", color: theme.muted, fontSize: 11, cursor: "pointer", textDecoration: "underline" }}>Clear chat</button>}
@@ -662,7 +664,7 @@ export function SmartFocus({ theme, distractionsToday, onDistraction }) {
 
       {!running ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <input style={inputStyle} placeholder="What are you studying? (optional) e.g. Physics" value={topic} onChange={(e) => setTopic(e.target.value)} />
+          <VoiceField theme={theme} style={inputStyle} placeholder="What are you studying? (optional) e.g. Physics" value={topic} onChange={setTopic} />
           <PrimaryBtn theme={theme} onClick={() => (consent ? start() : setAskConsent(true))} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}><Play size={14} /> Start smart focus</PrimaryBtn>
         </div>
       ) : (
@@ -869,7 +871,7 @@ function QuestionSet({ theme, questions, answers, setAnswers, extra, setExtra, e
       ))}
       <div>
         <Label theme={theme}>{extraLabel || "Anything else?"}</Label>
-        <input style={inputStyleBase(theme)} placeholder="Type anything that helps (optional)" value={extra} onChange={(e) => setExtra(e.target.value)} />
+        <VoiceField theme={theme} style={inputStyleBase(theme)} placeholder="Type or speak anything that helps (optional)" value={extra} onChange={setExtra} />
       </div>
     </>
   );
@@ -1058,7 +1060,7 @@ export function AiWeekPlanner({ theme, ctx, plan, savePlan }) {
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>{[20, 30, 45, 60, 75, 90, 120].map((n) => chip(`${n} min`, minutes === n, () => setMinutes(n)))}</div></div>
           <div><Label theme={theme}>Avoid or protect</Label>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 6 }}>{["Knees", "Lower back", "Shoulders", "Neck", "Wrists", "Elbows", "Hips", "Ankles"].map((o) => chip(o, avoid.includes(o), () => toggleIn(avoid, setAvoid, o)))}</div>
-            <input style={inputStyle} placeholder="Other injuries or things to skip (optional)" value={notes} onChange={(e) => setNotes(e.target.value)} /></div>
+            <VoiceField theme={theme} style={inputStyle} placeholder="Other injuries or things to skip (optional)" value={notes} onChange={setNotes} /></div>
           <div>
             <Label theme={theme}>Photo of your body, gym or equipment (optional)</Label>
             <input ref={fileRef} type="file" accept="image/*" style={{ display: "none" }} onChange={onPhoto} />
@@ -1218,8 +1220,8 @@ export function TimetableCard({ theme, ctx, plan, onTick, onSaved }) {
                 <select style={inputStyle} value={classDays} onChange={(e) => setClassDays(e.target.value)}>{["Mon-Fri", "Mon-Sat", "Mon-Thu"].map((o) => <option key={o}>{o}</option>)}</select></div>
             </div>
           )}
-          <input style={inputStyle} placeholder="Subjects, comma separated" value={subjects} onChange={(e) => setSubjects(e.target.value)} />
-          <input style={inputStyle} placeholder="Exam or goal (optional)" value={goalText} onChange={(e) => setGoalText(e.target.value)} />
+          <VoiceField theme={theme} style={inputStyle} placeholder="Subjects, comma separated" value={subjects} onChange={setSubjects} />
+          <VoiceField theme={theme} style={inputStyle} placeholder="Exam or goal (optional)" value={goalText} onChange={setGoalText} />
           <div style={{ display: "flex", gap: 8 }}>
             <div style={{ flex: 1 }}><Label theme={theme}>Self-study / day</Label>
               <select style={inputStyle} value={studyHours} onChange={(e) => setStudyHours(Number(e.target.value))}>{[1, 2, 3, 4, 5, 6].map((o) => <option key={o} value={o}>{o} hr</option>)}</select></div>
@@ -1318,7 +1320,7 @@ export function AiTab({ theme, ctx }) {
 
       <Card theme={theme}>
         <SectionTitle theme={theme} icon={GraduationCap}>Study doubts</SectionTitle>
-        <input style={{ ...inputStyle, marginBottom: 10 }} placeholder="Subject (optional) e.g. Chemistry" value={subject} onChange={(e) => setSubject(e.target.value)} />
+        <div style={{ marginBottom: 10 }}><VoiceField theme={theme} style={inputStyle} placeholder="Subject (optional) e.g. Chemistry" value={subject} onChange={setSubject} /></div>
         <DoubtSolver theme={theme} subject={subject} />
       </Card>
     </div>

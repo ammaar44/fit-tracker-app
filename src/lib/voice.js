@@ -44,3 +44,20 @@ export function speakAI(text, { force = false, max = 700 } = {}) {
     window.speechSynthesis.speak(u);
   } catch (e) { /* voice not available */ }
 }
+
+// ---- voice input (speech to text) ----
+let lastVoiceAt = 0;
+export const markVoiceInput = () => { lastVoiceAt = Date.now(); };
+// If the person spoke to the app recently, answers are read aloud automatically. Otherwise they get a Listen button.
+export const voiceModeActive = () => Date.now() - lastVoiceAt < 10 * 60 * 1000;
+export const canListen = () => typeof window !== "undefined" && !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+export function startListening({ onResult, onEnd, onError, lang = "en-IN" }) {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition; if (!SR) return null;
+  stopSpeaking();
+  const r = new SR(); r.lang = lang; r.interimResults = true; r.continuous = false; r.maxAlternatives = 1;
+  r.onresult = (e) => { let t = ""; for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript; onResult && onResult(t.trim(), e.results[e.results.length - 1].isFinal); };
+  r.onerror = (e) => { onError && onError(e && e.error); };
+  r.onend = () => { onEnd && onEnd(); };
+  try { r.start(); markVoiceInput(); } catch (e) { return null; }
+  return r;
+}

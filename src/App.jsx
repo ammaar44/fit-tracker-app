@@ -1262,7 +1262,7 @@ function SettingsPanel({ voiceOn, setVoiceOn, onReplayGuides, theme, themeKey, c
         </div>
 
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "4px 0 10px" }}>
-          <div style={{ fontSize: 13, fontWeight: 600 }}>AI voice (reads answers aloud)</div>
+          <div style={{ fontSize: 13, fontWeight: 600 }}>AI voice (talks back in chat, and after you speak)</div>
           <ToggleSwitch theme={theme} on={voiceOn} onClick={() => setVoiceOn(!voiceOn)} />
         </div>
         <button onClick={onReplayGuides} style={{ width: "100%", background: "transparent", border: `1px solid ${theme.border}`, color: theme.text, borderRadius: 10, padding: "9px", fontSize: 13, fontWeight: 600, cursor: "pointer", marginBottom: 18 }}>Show tab guides again</button>
