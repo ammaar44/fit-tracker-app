@@ -154,3 +154,151 @@ export function createAnalyzer(key) {
     },
   };
 }
+
+// =====================================================================
+//  AUTO mode: detects ANY exercise by itself. It finds the joint that is moving the most, counts reps
+//  from that movement (thresholds adapt to your own range), and names the movement.
+// =====================================================================
+const WINDOW_MS = 6000;
+const SIGS = [
+  { key: "knee", thr: 28 }, { key: "hip", thr: 28 }, { key: "elbow", thr: 28 }, { key: "abd", thr: 28 },
+  { key: "lean", thr: 22 }, { key: "hipY", thr: 24 }, { key: "wristY", thr: 24 },
+];
+const LABEL_KEY = { "Squat": "squat", "Lunge": "lunge", "Push-up": "pushup", "Bicep curl": "curl", "Shoulder press": "press", "Pull-up": "pullup", "Deadlift / hip hinge": "deadlift", "Sit-up / crunch": "situp", "Jumping jack": "jack", "Lateral raise": "lateral" };
+
+const avgY = (lm, a, b) => { const p = lm[a], q = lm[b]; const ok = (x) => x && (x.visibility == null || x.visibility > 0.5); if (ok(p) && ok(q)) return (p.y + q.y) / 2; if (ok(p)) return p.y; if (ok(q)) return q.y; return null; };
+
+export function createAutoAnalyzer() {
+  const S = { sm: {}, win: {}, asym: {}, dom: null, home: null, side: null, awayT: 0, rep: null, reps: 0, label: "", pendLabel: "", pendN: 0, engaged: false, lastEval: 0, holdMs: 0, lastT: null, ctxWin: [], reps_rom: [] };
+  const reset = () => { S.sm = {}; S.win = {}; S.asym = {}; S.dom = null; S.home = null; S.side = null; S.rep = null; S.engaged = false; S.ctxWin = []; };
+
+  function readSignals(f, lm, ar) {
+    const out = {};
+    for (const k of ["knee", "hip", "elbow", "abd", "lean"]) { const p = pick(f, k); if (p) { out[k] = p.v; S.asym[k] = p.asym; } }
+    const hy = avgY(lm, 23, 24); if (hy != null) out.hipY = hy * 200;
+    const sy = avgY(lm, 11, 12), wy = avgY(lm, 15, 16); if (sy != null && wy != null) out.wristY = (wy - sy) * 200;
+    return out;
+  }
+  const range = (arr) => { let lo = Infinity, hi = -Infinity; for (const s of arr) { if (s.v < lo) lo = s.v; if (s.v > hi) hi = s.v; } return { lo, hi, r: hi - lo }; };
+
+  function classify(f, lm, ar, dom, t) {
+    const win = S.ctxWin; if (win.length < 10) return null;
+    const med = (a) => { const b = [...a].sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; };
+    const horiz = med(win.map((w) => w.lean)) > 55;
+    const wr = win.map((w) => w.wristAbove).filter((x) => x != null);
+    const wMin = wr.length ? Math.min(...wr) : 0, wMax = wr.length ? Math.max(...wr) : 0;
+    const sp = win.map((w) => w.spread).filter((x) => x != null); const spR = sp.length ? Math.max(...sp) - Math.min(...sp) : 0;
+    const asym = S.asym[dom] || 0;
+    const rg = (k) => (S.win[k] ? range(S.win[k]).r : 0);
+    switch (dom) {
+      case "knee": if (rg("elbow") > 35 && horiz) return "Burpee"; return asym > 22 ? "Lunge" : "Squat";
+      case "hip": if (horiz) return asym > 25 ? "Mountain climber" : "Sit-up / crunch"; return "Deadlift / hip hinge";
+      case "elbow": if (horiz) return "Push-up"; if (wMin > 0.06) return "Pull-up"; if (wMax > 0.12) return "Shoulder press"; return (win[win.length - 1].lean > 25 ? "Row" : "Bicep curl");
+      case "abd": return spR > 0.06 ? "Jumping jack" : "Lateral raise";
+      case "lean": return "Side bend / crunch";
+      case "hipY": return "Jump / burpee";
+      case "wristY": return "Arm raise / press";
+      default: return null;
+    }
+  }
+
+  return {
+    state: S, reset,
+    update(lm, ar, t) {
+      if (!lm) return { ok: false };
+      const f = features(lm, ar);
+      const raw = readSignals(f, lm, ar);
+      const events = [];
+      // smooth + window every available signal
+      for (const sg of SIGS) {
+        const v = raw[sg.key]; if (v == null) continue;
+        S.sm[sg.key] = S.sm[sg.key] == null ? v : S.sm[sg.key] + 0.4 * (v - S.sm[sg.key]);
+        const w = S.win[sg.key] || (S.win[sg.key] = []); w.push({ t, v: S.sm[sg.key] }); while (w.length && t - w[0].t > WINDOW_MS) w.shift();
+      }
+      const lean = pick(f, "lean"); const sy = avgY(lm, 11, 12), wy = avgY(lm, 15, 16);
+      S.ctxWin.push({ t, lean: lean ? lean.v : 0, wristAbove: sy != null && wy != null ? sy - wy : null, spread: lm[27] && lm[28] ? Math.abs(lm[27].x - lm[28].x) * ar : null });
+      while (S.ctxWin.length && t - S.ctxWin[0].t > WINDOW_MS) S.ctxWin.shift();
+
+      // plank-style hold: lying horizontal, straight and still
+      const lineV = pick(f, "line");
+      // find the most active signal
+      let best = null, bestRatio = 0;
+      for (const sg of SIGS) {
+        const w = S.win[sg.key]; if (!w || w.length < 8) continue;
+        const ratio = (range(w).r / sg.thr) * (sg.key === "hipY" || sg.key === "wristY" ? 0.75 : 1); if (ratio > bestRatio) { bestRatio = ratio; best = sg; }
+      }
+      const cur = S.dom ? SIGS.find((s) => s.key === S.dom) : null;
+      const curRatio = cur && S.win[cur.key] && S.win[cur.key].length > 8 ? range(S.win[cur.key]).r / cur.thr : 0;
+      const midRep = !!S.rep;
+      if (best && bestRatio >= 1) {
+        if (!S.dom || (!midRep && best.key !== S.dom && bestRatio > curRatio * 1.4 && curRatio < 1.6)) {
+          S.dom = best.key; S.home = null; S.side = null; S.rep = null; S.engaged = false;
+        }
+      } else if (S.dom && curRatio < 0.6 && !midRep) { S.dom = null; S.home = null; S.side = null; S.engaged = false; }
+
+      const live = { angle: null, vel: 0, phase: "top", armed: false, label: S.label, active: !!S.dom, engaged: S.engaged, asym: 0 };
+      if (!S.dom) {
+        // holding still while horizontal and straight = a hold (plank)
+        const horizNow = lean && lean.v > 55 && lineV && lineV.v >= 160;
+        if (S.lastT != null && horizNow) S.holdMs += Math.min(500, t - S.lastT);
+        S.lastT = t; live.holdSec = S.holdMs / 1000; if (horizNow && S.holdMs > 3000) live.label = "Plank (hold)";
+        return { ok: true, f, live, events };
+      }
+      S.lastT = t;
+      const w = S.win[S.dom]; const sm = S.sm[S.dom]; const { lo, hi, r } = range(w);
+      const mid = lo + r / 2, band = r * 0.18;
+      const prev = w.length > 1 ? w[Math.max(0, w.length - 4)] : null;
+      live.vel = prev ? ((sm - prev.v) / Math.max(1, t - prev.t)) * 1000 : 0;
+      live.angle = sm; live.asym = S.asym[S.dom] || 0;
+      if (!S.engaged && r >= SIGS.find((s) => s.key === S.dom).thr) { S.engaged = true; S.home = w[0].v > mid ? "high" : "low"; S.side = S.home; }
+      const sideNow = sm > mid + band ? "high" : sm < mid - band ? "low" : S.side;
+
+      // label (re-check twice a second, needs 3 agreeing checks)
+      if (t - S.lastEval > 500) {
+        S.lastEval = t; const lb = classify(f, lm, ar, S.dom, t);
+        if (lb) { if (lb === S.pendLabel) S.pendN += 1; else { S.pendLabel = lb; S.pendN = 1; } if (S.pendN >= 3 && lb !== S.label) { S.label = lb; events.push({ type: "label", label: lb }); } }
+      }
+      live.label = S.label;
+
+      if (S.engaged && sideNow) {
+        if (S.side !== sideNow) {
+          if (sideNow !== S.home && !S.rep) {
+            S.rep = { startT: t, samples: w.filter((x) => t - x.t < 1800).map((x) => ({ t: x.t, v: x.v })), peakVel: 0, maxAsym: 0, maxLean: lean ? lean.v : 0, minKnee: 180, minLine: 180 };
+          } else if (sideNow === S.home && S.rep) {
+            const rp = S.rep; S.rep = null;
+            const vals = rp.samples.map((x) => x.v); const hi_ = S.home === "high";
+            const homeV = hi_ ? Math.max(...vals) : Math.min(...vals);
+            const farV = hi_ ? Math.min(...vals) : Math.max(...vals);
+            const farT = (rp.samples.find((x) => x.v === farV) || { t }).t;
+            const dur = (t - rp.startT) / 1000;
+            const rom = Math.abs(homeV - farV);
+            if (dur >= 0.5 && rom >= SIGS.find((s) => s.key === S.dom).thr * 0.8) {
+              const key = LABEL_KEY[S.label]; const def = key ? EXERCISES[key] : null; const useDef = def && def.feature === S.dom;
+              let depth = farV; if (useDef && def.invert) depth = 180 - farV;
+              const down = (farT - rp.startT) / 1000, up = (t - farT) / 1000;
+              const cues = [];
+              if (useDef) cues.push(...def.judge({ min: depth, startV: def.invert ? 180 - homeV : homeV, maxLean: rp.maxLean, minLine: rp.minLine, minKnee: rp.minKnee, maxAsym: rp.maxAsym }).filter(Boolean));
+              if (down < 0.5) cues.push("Slow down, control the movement");
+              const med = S.reps_rom.length >= 2 ? [...S.reps_rom].sort((a, b) => a - b)[Math.floor(S.reps_rom.length / 2)] : null;
+              if (med && rom < med * 0.7) cues.push("Use your full range");
+              if (rp.maxAsym > 28) cues.push("Keep both sides even");
+              S.reps_rom.push(rom); if (S.reps_rom.length > 8) S.reps_rom.shift();
+              let score = Math.max(20, Math.min(100, 100 - cues.length * 14));
+              S.reps += 1;
+              events.push({ type: "rep", n: S.reps, rep: { min: Math.round(depth), rom: Math.round(rom), down: +down.toFixed(2), up: +up.toFixed(2), peakVel: Math.round(rp.peakVel), lean: Math.round(rp.maxLean), asym: Math.round(rp.maxAsym), score, cues } });
+            }
+          }
+          S.side = sideNow;
+        }
+      }
+      if (S.rep) {
+        const rp = S.rep; rp.samples.push({ t, v: sm }); rp.peakVel = Math.max(rp.peakVel, Math.abs(live.vel));
+        if (lean) rp.maxLean = Math.max(rp.maxLean, lean.v); const kn = pick(f, "knee"); if (kn) rp.minKnee = Math.min(rp.minKnee, kn.v); if (lineV) rp.minLine = Math.min(rp.minLine, lineV.v);
+        rp.maxAsym = Math.max(rp.maxAsym, live.asym || 0);
+        if (t - rp.startT > 12000) S.rep = null;
+      }
+      live.phase = S.rep ? "going" : "top"; live.armed = S.engaged;
+      return { ok: true, f, live, events };
+    },
+  };
+}

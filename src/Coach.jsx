@@ -3,7 +3,7 @@ import { Eye, Play, Square as StopIcon, FastForward } from "lucide-react";
 import { Card, SectionTitle, PrimaryBtn, GhostBtn, Pill, ErrorText, Label, inputStyleBase, InfoButton } from "./ui";
 import AiSays from "./AiSays";
 import { loadJSON, saveJSON } from "./lib/storage";
-import { loadPose, createAnalyzer, EXERCISES, EXERCISE_KEYS, guessExercise, CONNECTIONS } from "./lib/pose";
+import { loadPose, createAutoAnalyzer, CONNECTIONS } from "./lib/pose";
 import { speakAI } from "./lib/voice";
 import { requestWake } from "./lib/bgfocus";
 
@@ -25,7 +25,6 @@ function summarize(logs, def, setsDone, target) {
 }
 
 export default function PoseCoach({ theme, defaultExercise, Fallback, Consent }) {
-  const [ex, setEx] = useState(guessExercise(defaultExercise));
   const [sets, setSets] = useState(3);
   const [target, setTarget] = useState(10);
   const [restSec, setRestSec] = useState(45);
@@ -42,8 +41,9 @@ export default function PoseCoach({ theme, defaultExercise, Fallback, Consent })
   const [summary, setSummary] = useState(null);
   const videoRef = useRef(null); const canvasRef = useRef(null);
   const R = useRef({ running: false, resting: false, raf: 0, stream: null, lm: null, an: null, set: 1, reps: 0, last: 0, lastSeen: 0, lastHud: 0, lastCueAt: 0, logs: [], restT: null, wake: null }).current;
-  R.voice = voice; R.ex = ex; R.target = target; R.sets = sets; R.restSec = restSec;
-  const def = EXERCISES[ex];
+  R.voice = voice; R.target = target; R.sets = sets; R.restSec = restSec;
+  const detected = hud.label || "";
+  const def = { label: detected || "Detecting your exercise…", hold: !detected && hud.hold > 3, feature: "", bottom: 0, top: 180 };
   const inputStyle = inputStyleBase(theme);
 
   useEffect(() => { (async () => { const c = await loadJSON("ai-camera-consent", null); if (c && c.ok) setConsent(true); })(); }, []);
@@ -70,10 +70,10 @@ export default function PoseCoach({ theme, defaultExercise, Fallback, Consent })
   };
 
   const finish = () => {
-    const s = summarize(R.logs, EXERCISES[R.ex], R.set, R.target);
+    const s = summarize(R.logs, { label: R.label || "Workout", hold: false }, R.set, R.target);
     stopAll(); setPhase("done"); setSummary(s);
     if (s) {
-      saveJSON(`coach-log:${new Date().toISOString().slice(0, 10)}`, { ex: R.ex, ...s, at: Date.now() });
+      saveJSON(`coach-log:${new Date().toISOString().slice(0, 10)}`, { ex: R.label || "Workout", ...s, at: Date.now() });
     }
   };
   const beginRest = () => {
@@ -111,11 +111,10 @@ export default function PoseCoach({ theme, defaultExercise, Fallback, Consent })
         cue = e.rep.cues[0] || "Good rep";
         say(`${R.reps}${e.rep.cues[0] ? ". " + e.rep.cues[0] : ""}`);
         if (R.reps >= R.target) { setHud((h) => ({ ...h, reps: R.reps })); setComplete(); return; }
-      } else if (e.type === "partial") { cue = e.message; if (now - R.lastCueAt > 3000) { R.lastCueAt = now; say(e.message); } }
+      } else if (e.type === "label") { R.label = e.label; setHud((h) => ({ ...h, label: e.label })); say(e.label); } else if (e.type === "partial") { cue = e.message; if (now - R.lastCueAt > 3000) { R.lastCueAt = now; say(e.message); } }
     }
-    if (def.hold && out.live.holdSec >= R.target) { setComplete(); return; }
     if (out.live.cue && now - R.lastCueAt > 5000) { R.lastCueAt = now; say(out.live.cue); }
-    if (now - R.lastHud > 120 || out.events.length) { R.lastHud = now; setHud({ reps: R.reps, set: R.set, angle: out.live.angle, vel: out.live.vel, cue: cue || (out.live.armed ? "" : "Get into the start position"), seen: true, hold: out.live.holdSec || 0, phase: out.live.phase }); }
+    if (now - R.lastHud > 120 || out.events.length) { R.lastHud = now; setHud({ label: R.label || out.live.label || "", reps: R.reps, set: R.set, angle: out.live.angle, vel: out.live.vel, cue: cue || (out.live.armed ? "" : "Start moving — I'll detect it"), seen: true, hold: out.live.holdSec || 0, phase: out.live.phase }); }
   };
 
   const start = async () => {
@@ -130,9 +129,9 @@ export default function PoseCoach({ theme, defaultExercise, Fallback, Consent })
       setPhase("setup"); setErr(e && e.name === "NotAllowedError" ? "Camera permission is blocked. Allow camera access for this site in your browser settings." : "Couldn't open the camera on this device."); return;
     }
     try { R.lm = await loadPose(); } catch (e) { stopAll(); setFailed(true); return; }
-    R.an = createAnalyzer(R.ex); R.running = true; R.lastSeen = performance.now();
+    R.an = createAutoAnalyzer(); R.label = ""; R.running = true; R.lastSeen = performance.now();
     requestWake().then((w) => { R.wake = w; });
-    setPhase("live"); say(`Starting ${EXERCISES[R.ex].label}. Get into position.`);
+    setPhase("live"); say("Start any exercise. I will detect it.");
     R.raf = requestAnimationFrame(loop);
   };
 
@@ -147,19 +146,15 @@ export default function PoseCoach({ theme, defaultExercise, Fallback, Consent })
 
   const running = phase === "live" || phase === "rest";
   const pct = hud.angle != null ? Math.max(0, Math.min(1, hud.angle / 180)) : 0;
-  const goodZone = def.hold ? null : [def.bottom / 180, def.top / 180];
+  const goodZone = null;
   const last = logs[logs.length - 1];
   return (
     <Card theme={theme}>
-      <SectionTitle theme={theme} icon={Eye} right={<InfoButton theme={theme} title="Camera tips" steps={["Put your phone about 2 metres away, at hip height.", `Best angle for ${def.label}: ${def.side}.`, "Keep your whole body inside the picture with good light."]} />}>Live workout coach</SectionTitle>
+      <SectionTitle theme={theme} icon={Eye} right={<InfoButton theme={theme} title="Camera tips" steps={["Put your phone about 2 metres away, at hip height.", "Stand side-on for squats and presses, front-on for jumping jacks.", "Keep your whole body inside the picture with good light."]} />}>Live workout coach</SectionTitle>
       {askConsent && Consent && <Consent theme={theme} onClose={() => setAskConsent(false)} onAllow={() => { setConsent(true); saveJSON("ai-camera-consent", { ok: true, at: Date.now() }); setAskConsent(false); start(); }} />}
 
       {!running && phase !== "loading" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 8 }}>
-          <Label theme={theme}>Exercise</Label>
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-            {EXERCISE_KEYS.map((k) => <Pill key={k} theme={theme} active={ex === k} onClick={() => setEx(k)} style={{ padding: "5px 11px", fontSize: 12 }}>{EXERCISES[k].label}</Pill>)}
-          </div>
           <div style={{ display: "flex", gap: 8 }}>
             <div style={{ flex: 1 }}><Label theme={theme}>Sets</Label><select style={inputStyle} value={sets} onChange={(e) => setSets(Number(e.target.value))}>{[1, 2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{n}</option>)}</select></div>
             <div style={{ flex: 1 }}><Label theme={theme}>{def.hold ? "Seconds" : "Reps"}</Label><select style={inputStyle} value={target} onChange={(e) => setTarget(Number(e.target.value))}>{(def.hold ? [20, 30, 45, 60, 90] : [5, 6, 8, 10, 12, 15, 20, 25]).map((n) => <option key={n} value={n}>{n}</option>)}</select></div>

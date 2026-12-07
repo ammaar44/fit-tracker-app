@@ -389,7 +389,7 @@ export default function App() {
   const [visited, setVisited] = useState({ today: true });
   useEffect(() => { setVisited((v) => (v[tab] ? v : { ...v, [tab]: true })); }, [tab]);
   const [noteTick, setNoteTick] = useState(0);
-  useEffect(() => { const t = setInterval(() => setNoteTick((x) => x + 1), 10 * 60000); return () => clearInterval(t); }, []);
+  useEffect(() => { const t = setInterval(() => setNoteTick((x) => x + 1), 10 * 60000); const vis = () => { if (!document.hidden) setNoteTick((x) => x + 1); }; document.addEventListener("visibilitychange", vis); return () => { clearInterval(t); document.removeEventListener("visibilitychange", vis); }; }, []);
   // Auto diary note (all day, updates as your day changes): if you wrote no note today, AI writes one from today's data (you can edit it).
   useEffect(() => {
     if (!loaded || noteRunRef.current) return;
@@ -399,14 +399,14 @@ export default function App() {
     if (todays.some(n => !n.auto)) return;
     const auto = todays.find(n => n.auto);
     if (auto && (auto.edited || Date.now() - (auto.updatedAt || 0) < 30 * 60000)) return;
-    const sig = JSON.stringify([snap.meals.length, snap.water && snap.water.ml, snap.todaysWorkout && snap.todaysWorkout.done, snap.habits && snap.habits.done, snap.mood, (snap.focusToday && snap.focusToday.minutes) || 0]);
+    const sig = JSON.stringify([snap.meals.length, snap.water && snap.water.ml, snap.todaysWorkout && snap.todaysWorkout.done, snap.habits && snap.habits.done, snap.mood, (snap.focusToday && snap.focusToday.minutes) || 0, Math.floor(new Date().getHours() / 2)]);
     if (auto && auto.sig === sig) return;
     const hasData = snap.meals.length || (snap.water && snap.water.ml) || (snap.todaysWorkout && snap.todaysWorkout.done) || (snap.habits && snap.habits.done) || snap.mood;
     if (!hasData) return;
     noteRunRef.current = true; setNoteBusy(true);
     (async () => {
-      const res = await callAI("daynote", { snapshot: snap });
-      const d = res.ok ? res.data : null;
+      let res = null; try { res = await callAI("daynote", { snapshot: snap }); } catch (e) {}
+      const d = res && res.ok ? res.data : null;
       if (d && d.content) {
         const base = notesRef.current; let next;
         const cur = base.find(n => n.auto && dayOf(n) === date && !n.edited);
