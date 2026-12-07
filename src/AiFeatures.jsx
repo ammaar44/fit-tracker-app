@@ -3,6 +3,7 @@ import { Camera, Sparkles, Eye, Send, Check, X, Plus, Dumbbell, CalendarClock, G
 import { Card, Pill, IconBtn, SectionTitle, inputStyleBase, dashedBtn, PrimaryBtn, GhostBtn, ErrorText, Label, Popup, InfoButton, TimeInput, fmt12, chime } from "./ui";
 import AiSays from "./AiSays";
 import { VoiceField, MicBtn } from "./VoiceInput";
+import AiInterview from "./AiInterview";
 import PoseCoach from "./Coach";
 import { speakAI } from "./lib/voice";
 import { createKeepAlive, requestWake, notifyAway, closeAwayNotification, buzzer } from "./lib/bgfocus";
@@ -897,6 +898,45 @@ const TT_QS = [
   { id: "travel", label: "Travel time each day", options: ["None", "Under 30 min", "30-60 min", "Over 1 hour"] },
 ];
 
+
+const ASK = {
+  focus: "Which areas do you want to improve?", struggle: "What do you struggle with most?", time: "How much time can you give each day?", effort: "How hard should we go?",
+  when: "When are you most free?", count: "How many habits do you want?", busy: "How busy are your days?",
+  style: "How do you like to study?", priority: "What should I prioritise?", weekend: "What about weekends?", include: "What else should I include?", breaks: "How long should your breaks be?", travel: "How much time do you spend travelling each day?",
+};
+const toIv = (qs) => qs.map((q) => ({ ...q, type: "choice", label: ASK[q.id] || q.label }));
+const HABIT_IV = [
+  { id: "wake", type: "time", label: "What time do you usually wake up?", def: "06:30" },
+  { id: "sleep", type: "time", label: "And what time do you go to sleep?", def: "22:30" },
+  ...toIv(HABIT_QS),
+  { id: "extra", type: "text", label: "Anything else you want me to know?", placeholder: "e.g. exam in March, want to quit junk food" },
+];
+const TT_IV = [
+  { id: "wake", type: "time", label: "What time do you wake up?", def: "06:00" },
+  { id: "sleep", type: "time", label: "What time do you go to bed?", def: "22:30" },
+  { id: "hasClass", type: "choice", label: "Do you have school, college or work hours?", options: ["Yes", "No"] },
+  { id: "classFrom", type: "time", label: "When do they start?", def: "09:00", when: (a) => (a.hasClass || [])[0] !== "No" },
+  { id: "classTo", type: "time", label: "When do they end?", def: "16:00", when: (a) => (a.hasClass || [])[0] !== "No" },
+  { id: "classDays", type: "choice", label: "Which days?", options: ["Mon-Fri", "Mon-Sat", "Mon-Thu"], when: (a) => (a.hasClass || [])[0] !== "No" },
+  { id: "subjects", type: "text", label: "Which subjects are you studying?", placeholder: "Maths, Physics, English" },
+  { id: "goalText", type: "text", label: "Do you have an exam or goal?", placeholder: "e.g. Board exam in March" },
+  { id: "studyHours", type: "choice", label: "How many hours of self-study each day?", options: ["1 hour", "2 hours", "3 hours", "4 hours", "5 hours", "6 hours"] },
+  { id: "workoutTime", type: "choice", label: "When do you want to work out?", options: ["Morning", "Evening", "No workout"] },
+  ...toIv(TT_QS),
+  { id: "extra", type: "text", label: "Anything else you want me to know?", placeholder: "Anything that helps" },
+];
+const PLAN_IV = [
+  { id: "goal", type: "choice", label: "What is your main goal?", options: ["Fat loss", "Build muscle", "Get stronger", "Stamina", "Stay fit", "Athletic performance", "Flexibility"] },
+  { id: "level", type: "choice", label: "What is your fitness level?", options: ["Beginner", "Intermediate", "Advanced"] },
+  { id: "styles", type: "choice", multi: true, label: "Which workout styles do you like?", options: ["Mix it up", "All styles", "Gym / bodybuilding", "Calisthenics", "Hybrid", "Powerlifting", "CrossFit / functional", "HIIT", "Running / endurance", "Boxing / martial arts", "Yoga / mobility", "Pilates", "Kettlebell", "Resistance bands", "Street workout", "Dance / Zumba", "Swimming", "Cycling", "Sports training"] },
+  { id: "equipment", type: "choice", multi: true, label: "What equipment do you have?", options: ["Full gym", "Dumbbells", "Barbell and bench", "Kettlebells", "Resistance bands", "Pull-up bar", "Cardio machines", "Outdoors / park", "Bodyweight only"] },
+  { id: "days", type: "choice", label: "How many days a week can you train?", options: ["1", "2", "3", "4", "5", "6", "7"] },
+  { id: "minutes", type: "choice", label: "How long is each session?", options: ["20 min", "30 min", "45 min", "60 min", "75 min", "90 min", "120 min"] },
+  { id: "avoid", type: "choice", multi: true, label: "Any body parts to protect?", options: ["Knees", "Lower back", "Shoulders", "Neck", "Wrists", "Elbows", "Hips", "Ankles"] },
+  { id: "notes", type: "text", label: "Any injuries or other things to skip?", placeholder: "Anything else that helps" },
+  { id: "photo", type: "photo", label: "Add a photo of your body, gym or equipment? It is optional." },
+];
+
 /* ======================= Daily habits with times (AI) ======================= */
 export function HabitPlanner({ theme, ctx, habits, addHabits }) {
   const [open, setOpen] = useState(false);
@@ -908,12 +948,13 @@ export function HabitPlanner({ theme, ctx, habits, addHabits }) {
   const [error, setError] = useState("");
   const [list, setList] = useState([]);
   const [say, setSay] = useState("");
+  const [iv, setIv] = useState(false);
   const inputStyle = inputStyleBase(theme);
   const validTime = (t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(t));
 
-  const generate = async () => {
+  const generate = async (o) => {
     setBusy(true); setError(""); setList([]);
-    const res = await callAI("habits", { wakeTime: wake, sleepTime: sleep, goals: "", answers: answerMap(HABIT_QS, answers), anythingElse: goals.slice(0, 300), existing: habits.map((h) => h.name).slice(0, 20), age: ctx && ctx.age });
+    const res = await callAI("habits", { wakeTime: (o && o.wake) || wake, sleepTime: (o && o.sleep) || sleep, goals: "", answers: answerMap(HABIT_QS, (o && o) || answers), anythingElse: String((o && o.extra) != null ? o.extra : goals).slice(0, 300), existing: habits.map((h) => h.name).slice(0, 20), age: ctx && ctx.age });
     setBusy(false);
     if (!res.ok) { setError(res.error); return; }
     const items = (Array.isArray(res.data && res.data.habits) ? res.data.habits : []).slice(0, 8)
@@ -926,15 +967,12 @@ export function HabitPlanner({ theme, ctx, habits, addHabits }) {
     <Card theme={theme}>
       <SectionTitle theme={theme} icon={Sparkles}>AI habit schedule</SectionTitle>
       {!open ? (
-        <PrimaryBtn theme={theme} onClick={() => setOpen(true)} style={{ width: "100%" }}>Build my daily habits with times</PrimaryBtn>
+        <PrimaryBtn theme={theme} onClick={() => { setOpen(true); setIv(true); }} style={{ width: "100%" }}>Create with AI</PrimaryBtn>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          <div style={{ display: "flex", gap: 8 }}>
-            <div style={{ flex: 1 }}><Label theme={theme}>Wake up</Label><TimeInput theme={theme} value={wake} onChange={setWake} /></div>
-            <div style={{ flex: 1 }}><Label theme={theme}>Sleep</Label><TimeInput theme={theme} value={sleep} onChange={setSleep} /></div>
-          </div>
-          <QuestionSet theme={theme} questions={HABIT_QS} answers={answers} setAnswers={setAnswers} extra={goals} setExtra={setGoals} extraLabel="Anything else? e.g. exam in March, want to quit junk food" />
-          <PrimaryBtn theme={theme} onClick={generate} disabled={busy}>{busy ? "Building…" : "Generate"}</PrimaryBtn>
+          {iv && <AiInterview theme={theme} name={ctx && ctx.profile && ctx.profile.name} role="habit coach" questions={HABIT_IV} doneLabel="Build my habits" onClose={() => { setIv(false); setOpen(false); }} onDone={(a) => { setIv(false); generate(a); }} />}
+          {busy && <div style={{ fontSize: 13, color: theme.muted }}>Building your habits…</div>}
+          {!iv && !busy && <GhostBtn theme={theme} onClick={() => setIv(true)}>Ask me again</GhostBtn>}
           <ErrorText>{error}</ErrorText>
           {list.length > 0 && <AiSays theme={theme} text={say} />}
           {list.map((h) => (
@@ -984,11 +1022,15 @@ export function AiWeekPlanner({ theme, ctx, plan, savePlan }) {
   const [sel, setSel] = useState({});        // "Mon:0" -> true
   const [added, setAdded] = useState({});    // day -> true
   const [say, setSay] = useState("");
+  const [iv, setIv] = useState(false);
   const inputStyle = inputStyleBase(theme);
 
-  const generate = async () => {
+  const generate = async (o) => {
     setBusy(true); setError(""); setPreview(null); setAdded({});
-    const res = await callAI("plan", { image: photo ? photo.b64 : undefined, input: { goal, level, styles, equipment, daysPerWeek: days, minutesPerSession: minutes, avoid, notes: notes.slice(0, 300), profile: { age: ctx && ctx.age, heightCm: ctx && ctx.profile && ctx.profile.heightCm, weightKg: ctx && ctx.profile && ctx.profile.weightKg } } });
+    const pick1 = (v, d) => (Array.isArray(v) && v.length ? v[0] : d);
+    const g = o ? { goal: pick1(o.goal, goal), level: pick1(o.level, level), styles: o.styles && o.styles.length ? o.styles : ["Mix it up"], equipment: o.equipment && o.equipment.length ? o.equipment : equipment, days: Number(pick1(o.days, days)) || days, minutes: Number(String(pick1(o.minutes, minutes)).replace(/\D/g, "")) || minutes, avoid: o.avoid || [], notes: o.notes || "", photo: o.photo || null }
+      : { goal, level, styles, equipment, days, minutes, avoid, notes, photo };
+    const res = await callAI("plan", { image: g.photo ? g.photo.b64 : undefined, input: { goal: g.goal, level: g.level, styles: g.styles, equipment: g.equipment, daysPerWeek: g.days, minutesPerSession: g.minutes, avoid: g.avoid, notes: String(g.notes).slice(0, 300), profile: { age: ctx && ctx.age, heightCm: ctx && ctx.profile && ctx.profile.heightCm, weightKg: ctx && ctx.profile && ctx.profile.weightKg } } });
     setBusy(false);
     if (!res.ok) { setError(res.error); return; }
     const norm = normalizePlan(res.data && res.data.plan);
@@ -1043,37 +1085,12 @@ export function AiWeekPlanner({ theme, ctx, plan, savePlan }) {
     <Card theme={theme}>
       <SectionTitle theme={theme} icon={Sparkles}>AI workout plan</SectionTitle>
       {!open ? (
-        <PrimaryBtn theme={theme} onClick={() => setOpen(true)} style={{ width: "100%" }}>Build my week</PrimaryBtn>
+        <PrimaryBtn theme={theme} onClick={() => { setOpen(true); setIv(true); }} style={{ width: "100%" }}>Create with AI</PrimaryBtn>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          <div><Label theme={theme}>Goal</Label>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>{["Fat loss", "Build muscle", "Get stronger", "Stamina", "Stay fit", "Athletic performance", "Flexibility"].map((o) => chip(o, goal === o, () => setGoal(o)))}</div></div>
-          <div><Label theme={theme}>Fitness level</Label>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>{["Beginner", "Intermediate", "Advanced"].map((o) => chip(o, level === o, () => setLevel(o)))}</div></div>
-          <div><Label theme={theme}>Workout style (pick any)</Label>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>{["Mix it up", "All styles", "Gym / bodybuilding", "Calisthenics", "Hybrid", "Powerlifting", "CrossFit / functional", "HIIT", "Running / endurance", "Boxing / martial arts", "Yoga / mobility", "Pilates", "Kettlebell", "Resistance bands", "Street workout", "Dance / Zumba", "Swimming", "Cycling", "Sports training"].map((o) => chip(o, styles.includes(o), () => pickStyle(o)))}</div></div>
-          <div><Label theme={theme}>Equipment (pick any)</Label>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>{["Full gym", "Dumbbells", "Barbell and bench", "Kettlebells", "Resistance bands", "Pull-up bar", "Cardio machines", "Outdoors / park", "Bodyweight only"].map((o) => chip(o, equipment.includes(o), () => toggleIn(equipment, setEquipment, o)))}</div></div>
-          <div><Label theme={theme}>Days per week</Label>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>{[1, 2, 3, 4, 5, 6, 7].map((n) => <Pill key={n} theme={theme} active={days === n} onClick={() => setDays(n)} style={{ padding: "6px 14px" }}>{n}</Pill>)}</div></div>
-          <div><Label theme={theme}>Time per session</Label>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>{[20, 30, 45, 60, 75, 90, 120].map((n) => chip(`${n} min`, minutes === n, () => setMinutes(n)))}</div></div>
-          <div><Label theme={theme}>Avoid or protect</Label>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 6 }}>{["Knees", "Lower back", "Shoulders", "Neck", "Wrists", "Elbows", "Hips", "Ankles"].map((o) => chip(o, avoid.includes(o), () => toggleIn(avoid, setAvoid, o)))}</div>
-            <VoiceField theme={theme} style={inputStyle} placeholder="Other injuries or things to skip (optional)" value={notes} onChange={setNotes} /></div>
-          <div>
-            <Label theme={theme}>Photo of your body, gym or equipment (optional)</Label>
-            <input ref={fileRef} type="file" accept="image/*" style={{ display: "none" }} onChange={onPhoto} />
-            {photo ? (
-              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <img src={photo.url} alt="" style={{ width: 64, height: 64, objectFit: "cover", borderRadius: 10 }} />
-                <GhostBtn theme={theme} onClick={() => setPhoto(null)} style={{ padding: "5px 10px", fontSize: 12 }}>Remove</GhostBtn>
-              </div>
-            ) : (
-              <GhostBtn theme={theme} onClick={() => fileRef.current && fileRef.current.click()} style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 12px", fontSize: 12 }}><ImageIcon size={14} /> Add photo</GhostBtn>
-            )}
-          </div>
-          <PrimaryBtn theme={theme} disabled={busy} onClick={generate}>{busy ? "Building…" : preview ? "Build again" : "Build my week"}</PrimaryBtn>
+          {iv && <AiInterview theme={theme} name={ctx && ctx.profile && ctx.profile.name} role="personal trainer" questions={PLAN_IV} doneLabel="Build my week" onClose={() => { setIv(false); setOpen(false); }} onDone={(a) => { setIv(false); generate(a); }} />}
+          {busy && <div style={{ fontSize: 13, color: theme.muted }}>Building your week…</div>}
+          {!iv && !busy && <GhostBtn theme={theme} onClick={() => setIv(true)}>{preview ? "Ask me again" : "Start questions"}</GhostBtn>}
           <ErrorText>{error}</ErrorText>
 
           {preview && (
@@ -1150,6 +1167,7 @@ export function TimetableCard({ theme, ctx, plan, onTick, onSaved }) {
   const [saved, setSaved] = useState(null);
   const [draft, setDraft] = useState(null);
   const [say, setSay] = useState("");
+  const [iv, setIv] = useState(false);
   const [selDay, setSelDay] = useState(todayKey());
   const [done, setDone] = useState([]);
   const date = isoDay(0);
@@ -1160,14 +1178,18 @@ export function TimetableCard({ theme, ctx, plan, onTick, onSaved }) {
     const d = await loadJSON(`timetable-log:${date}`, []); if (Array.isArray(d)) setDone(d);
   })(); }, []); // eslint-disable-line
 
-  const generate = async () => {
+  const generate = async (o) => {
     setBusy(true); setError("");
+    const g = o ? {
+      wake: o.wake, sleep: o.sleep, hasClass: (o.hasClass || [])[0] !== "No", classFrom: o.classFrom, classTo: o.classTo, classDays: (o.classDays || [])[0] || "Mon-Fri",
+      subjects: o.subjects || "", goalText: o.goalText || "", studyHours: Number(String((o.studyHours || [])[0] || "3").replace(/\D/g, "")) || 3, workoutTime: (o.workoutTime || [])[0] || "Evening", answers: o, extra: o.extra || "",
+    } : { wake, sleep, hasClass, classFrom, classTo, classDays, subjects, goalText, studyHours, workoutTime, answers: ttAnswers, extra: ttExtra };
     const workoutDays = DAY_KEYS.filter((d) => ((plan && plan[d] && plan[d].exercises) || []).length > 0);
     const input = {
-      wakeTime: wake, bedTime: sleep, classes: hasClass ? { from: classFrom, to: classTo, days: classDays } : null,
-      subjects: subjects.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 12), goalOrExam: goalText,
-      selfStudyHoursPerDay: studyHours, workoutDays: workoutTime === "No workout" ? [] : workoutDays, workoutPreferredTime: workoutTime, age: ctx && ctx.age,
-      answers: answerMap(TT_QS, ttAnswers), anythingElse: ttExtra.slice(0, 300),
+      wakeTime: g.wake, bedTime: g.sleep, classes: g.hasClass ? { from: g.classFrom, to: g.classTo, days: g.classDays } : null,
+      subjects: String(g.subjects).split(",").map((x) => x.trim()).filter(Boolean).slice(0, 12), goalOrExam: g.goalText,
+      selfStudyHoursPerDay: g.studyHours, workoutDays: g.workoutTime === "No workout" ? [] : workoutDays, workoutPreferredTime: g.workoutTime, age: ctx && ctx.age,
+      answers: answerMap(TT_QS, g.answers), anythingElse: String(g.extra).slice(0, 300),
     };
     const res = await callAI("timetable", { input });
     setBusy(false);
@@ -1202,34 +1224,12 @@ export function TimetableCard({ theme, ctx, plan, onTick, onSaved }) {
 
   return (
     <Card theme={theme}>
-      <SectionTitle theme={theme} icon={CalendarClock} right={<div style={{ display: "flex", gap: 6 }}>{saved && !draft && <GhostBtn theme={theme} onClick={() => setDraft(JSON.parse(JSON.stringify(saved.week)))} style={{ padding: "4px 10px", fontSize: 11 }}>Edit</GhostBtn>}<GhostBtn theme={theme} onClick={() => setOpen(!open)} style={{ padding: "4px 10px", fontSize: 11 }}>{open ? "Close" : saved ? "Rebuild" : "Build"}</GhostBtn></div>}>Timetable</SectionTitle>
+      <SectionTitle theme={theme} icon={CalendarClock} right={<div style={{ display: "flex", gap: 6 }}>{saved && !draft && <GhostBtn theme={theme} onClick={() => setDraft(JSON.parse(JSON.stringify(saved.week)))} style={{ padding: "4px 10px", fontSize: 11 }}>Edit</GhostBtn>}<GhostBtn theme={theme} onClick={() => { const n = !open; setOpen(n); setIv(n); }} style={{ padding: "4px 10px", fontSize: 11 }}>{open ? "Close" : "Create with AI"}</GhostBtn></div>}>Timetable</SectionTitle>
       {open && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 12 }}>
-          <div style={{ display: "flex", gap: 8 }}>
-            <div style={{ flex: 1 }}><Label theme={theme}>Wake up</Label><TimeInput theme={theme} value={wake} onChange={setWake} /></div>
-            <div style={{ flex: 1 }}><Label theme={theme}>Bedtime</Label><TimeInput theme={theme} value={sleep} onChange={setSleep} /></div>
-          </div>
-          <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, cursor: "pointer" }}>
-            <input type="checkbox" checked={hasClass} onChange={(e) => setHasClass(e.target.checked)} /> I have school / college / work hours
-          </label>
-          {hasClass && (
-            <div style={{ display: "flex", gap: 8 }}>
-              <div style={{ flex: 1 }}><Label theme={theme}>From</Label><TimeInput theme={theme} value={classFrom} onChange={setClassFrom} /></div>
-              <div style={{ flex: 1 }}><Label theme={theme}>To</Label><TimeInput theme={theme} value={classTo} onChange={setClassTo} /></div>
-              <div style={{ flex: 1 }}><Label theme={theme}>Days</Label>
-                <select style={inputStyle} value={classDays} onChange={(e) => setClassDays(e.target.value)}>{["Mon-Fri", "Mon-Sat", "Mon-Thu"].map((o) => <option key={o}>{o}</option>)}</select></div>
-            </div>
-          )}
-          <VoiceField theme={theme} style={inputStyle} placeholder="Subjects, comma separated" value={subjects} onChange={setSubjects} />
-          <VoiceField theme={theme} style={inputStyle} placeholder="Exam or goal (optional)" value={goalText} onChange={setGoalText} />
-          <div style={{ display: "flex", gap: 8 }}>
-            <div style={{ flex: 1 }}><Label theme={theme}>Self-study / day</Label>
-              <select style={inputStyle} value={studyHours} onChange={(e) => setStudyHours(Number(e.target.value))}>{[1, 2, 3, 4, 5, 6].map((o) => <option key={o} value={o}>{o} hr</option>)}</select></div>
-            <div style={{ flex: 1 }}><Label theme={theme}>Workout time</Label>
-              <select style={inputStyle} value={workoutTime} onChange={(e) => setWorkoutTime(e.target.value)}>{["Morning", "Evening", "No workout"].map((o) => <option key={o}>{o}</option>)}</select></div>
-          </div>
-          <QuestionSet theme={theme} questions={TT_QS} answers={ttAnswers} setAnswers={setTtAnswers} extra={ttExtra} setExtra={setTtExtra} />
-          <PrimaryBtn theme={theme} disabled={busy} onClick={generate}>{busy ? "Building…" : "Build my timetable"}</PrimaryBtn>
+          {iv && <AiInterview theme={theme} name={ctx && ctx.profile && ctx.profile.name} role="study and routine planner" questions={TT_IV} doneLabel="Build my timetable" onClose={() => { setIv(false); setOpen(false); }} onDone={(a) => { setIv(false); generate(a); }} />}
+          {busy && <div style={{ fontSize: 13, color: theme.muted }}>Building your timetable…</div>}
+          {!iv && !busy && <GhostBtn theme={theme} onClick={() => setIv(true)}>Ask me again</GhostBtn>}
           <ErrorText>{error}</ErrorText>
         </div>
       )}

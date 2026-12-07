@@ -32,14 +32,15 @@ function pickVoice() {
   return voiceObj;
 }
 export function stopSpeaking() { try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch (e) {} }
-export function speakAI(text, { force = false, max = 700 } = {}) {
+export function speakAI(text, { force = false, max = 700, onEnd } = {}) {
   try {
-    if (!force && !getVoice()) return;
-    if (!window.speechSynthesis) return;
+    if (!force && !getVoice()) { onEnd && onEnd(); return; }
+    if (!window.speechSynthesis) { onEnd && onEnd(); return; }
     let t = clean(text); if (!t) return;
     if (t.length > max) { const cut = t.slice(0, max); t = cut.slice(0, Math.max(cut.lastIndexOf(". "), 200)) + "."; }
     window.speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(t); u.rate = 1.0; u.pitch = 1.0; u.lang = "en-IN";
+    if (onEnd) { u.onend = () => onEnd(); u.onerror = () => onEnd(); }
     const v = pickVoice(); if (v) u.voice = v;
     window.speechSynthesis.speak(u);
   } catch (e) { /* voice not available */ }
