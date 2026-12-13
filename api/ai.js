@@ -57,8 +57,15 @@ Rules: only fill values clearly visible; use null for anything not shown. Heart 
     `${COMMON}
 Build a daily habit schedule with a clock time for each habit.
 ${JSON_ONLY}
-Schema: {"summary": string (max 20 words), "habits": [{"name": string (max 40 chars), "time": "HH:MM"}]}
-Rules: 5 to 8 habits (or the exact number in answers "Number of habits"), use the person's tickable "answers" ("no preference" means you decide) and "anythingElse" so the habits match their focus areas, struggles, time available, effort level and best times of day. 24-hour times, sorted by time, between the person's wake time and bedtime. Each habit is small and specific (e.g. "Drink a glass of water", "10 min stretching", "Review today's notes"). Fit the person's goals, do not repeat habits already in "existing", and keep a calm wind-down habit before bed. For under-18s keep everything age-appropriate and include enough sleep.`,
+Schema: {"summary": string (max 20 words), "habits": [{"name": string (max 50 chars), "time": "HH:MM", "category": "Health"|"Fitness"|"Mind"|"Study"|"Sleep"|"Work"|"Social"}]}
+How to think (do this silently, then output JSON):
+1. Find the person's real goal ("mainGoal", "focus areas") and their biggest obstacles ("struggle", "quit"). Every habit must clearly serve one of them. No generic filler.
+2. Respect their life: never place a habit inside "busyHours" unless it takes under 5 minutes (a quick habit like water or stretching is fine); use the free windows and their "best times of day". Total minutes of all habits must fit "Time available per day". "Effort level": Easy start = 2 to 10 min habits, Balanced = 10 to 25, Challenging = 20 to 45 but realistic.
+3. Make each habit a precise action with an amount or duration and a trigger moment (e.g. "After waking: drink 500 ml water", "Study 25 min, phone in another room", "10 min walk after lunch", "Plan tomorrow's top 3 tasks", "Screens off 30 min before bed"). Name max 50 characters, start with a verb.
+4. Spread them across the whole day between wakeTime and sleepTime, at least 45 minutes apart, in time order. Include one calm wind-down habit 30 to 60 minutes before sleepTime, and at most one nutrition habit and one water habit.
+5. Use the exact count asked in answers "Number of habits" (if "no preference", choose 5 to 7). Do not repeat or rephrase anything in "existingHabits". If "quit" is given, add a replacement habit that beats the bad habit.
+6. Use age, body details and the workout in the app: do not add a workout habit on top of "todaysWorkout"; add mobility, walking or recovery instead. Under 18: no dieting, enough sleep.
+7. "summary" is one friendly sentence (max 22 words) saying how this plan will make their day better, using their goal.`,
 
   form: () =>
     `${COMMON}
@@ -167,8 +174,12 @@ export function buildRequest(data) {
       return { models: fastModels(), think: "low", maxOut: 900, system, contents: [{ role: "user", parts: [{ text: `Today's data (JSON): ${input}` }] }], json: true, bucket: "other" };
     }
     case "habits": {
-      const input = ctxJson({ wakeTime: data.wakeTime, sleepTime: data.sleepTime, goals: data.goals, existing: data.existing, age: data.age, answers: data.answers, anythingElse: cap(data.anythingElse, 300) });
-      return { models: fastModels(), think: "low", maxOut: 1500, system, contents: [{ role: "user", parts: [{ text: `Input (JSON): ${input}` }] }], json: true, bucket: "other" };
+      const input = ctxJson({
+        wakeTime: data.wakeTime, sleepTime: data.sleepTime, age: data.age, body: data.body, role: cap(data.role, 40), mainGoal: cap(data.mainGoal, 200),
+        busyHours: data.busyFrom && data.busyTo ? `${cap(data.busyFrom, 5)}-${cap(data.busyTo, 5)}` : null, mode: cap(data.mode, 40), quit: cap(data.quit, 200),
+        answers: data.answers, anythingElse: cap(data.anythingElse, 300), existingHabits: data.existing, goalsInApp: data.goals, todaysWorkout: cap(data.workout, 80),
+      });
+      return { models: smartModels(), think: "low", maxOut: 3000, system, contents: [{ role: "user", parts: [{ text: `Person's details (JSON): ${input}` }] }], json: true, bucket: "other" };
     }
     case "form": {
       checkImage(data.image);

@@ -908,8 +908,15 @@ const toIv = (qs) => qs.map((q) => ({ ...q, type: "choice", label: ASK[q.id] || 
 const HABIT_IV = [
   { id: "wake", type: "time", label: "What time do you usually wake up?", def: "06:30" },
   { id: "sleep", type: "time", label: "And what time do you go to sleep?", def: "22:30" },
+  { id: "role", type: "choice", label: "What do you do most of the day?", options: ["School student", "College student", "Working", "Student and working", "Home / other"] },
+  { id: "hasBusy", type: "choice", label: "Do you have fixed class or work hours?", options: ["Yes", "No"] },
+  { id: "busyFrom", type: "time", label: "When do they start?", def: "09:00", when: (a) => (a.hasBusy || [])[0] === "Yes" },
+  { id: "busyTo", type: "time", label: "When do they end?", def: "17:00", when: (a) => (a.hasBusy || [])[0] === "Yes" },
+  { id: "mainGoal", type: "choice", label: "What is the ONE thing you want most right now?", options: ["Lose weight", "Build muscle", "Score better in studies", "More energy", "Better sleep", "Less stress", "Be more disciplined", "Build a career skill"] },
+  { id: "mode", type: "choice", label: "What do you want to do?", options: ["Build good habits", "Quit bad habits", "Both"] },
+  { id: "quit", type: "text", label: "Which bad habit do you want to quit?", placeholder: "e.g. late-night phone, junk food, smoking", when: (a) => (a.mode || [])[0] !== "Build good habits" },
   ...toIv(HABIT_QS),
-  { id: "extra", type: "text", label: "Anything else you want me to know?", placeholder: "e.g. exam in March, want to quit junk food" },
+  { id: "extra", type: "text", label: "Anything else you want me to know?", placeholder: "e.g. exam in March, knee pain, vegetarian" },
 ];
 const TT_IV = [
   { id: "wake", type: "time", label: "What time do you wake up?", def: "06:00" },
@@ -954,11 +961,19 @@ export function HabitPlanner({ theme, ctx, habits, addHabits }) {
 
   const generate = async (o) => {
     setBusy(true); setError(""); setList([]);
-    const res = await callAI("habits", { wakeTime: (o && o.wake) || wake, sleepTime: (o && o.sleep) || sleep, goals: "", answers: answerMap(HABIT_QS, (o && o) || answers), anythingElse: String((o && o.extra) != null ? o.extra : goals).slice(0, 300), existing: habits.map((h) => h.name).slice(0, 20), age: ctx && ctx.age });
+    const one = (k) => { const v = o && o[k]; return Array.isArray(v) ? v.join(", ") : v || ""; };
+    const sn = (ctx && ctx.snapshot) || {};
+    const res = await callAI("habits", {
+      wakeTime: one("wake") || wake, sleepTime: one("sleep") || sleep, answers: answerMap(HABIT_QS, o || answers), anythingElse: String(o && o.extra != null ? o.extra : goals).slice(0, 300),
+      existing: habits.map((h) => h.name).slice(0, 20), age: ctx && ctx.age, role: one("role"), mainGoal: one("mainGoal"), mode: one("mode"), quit: one("quit"),
+      busyFrom: one("hasBusy") === "Yes" ? one("busyFrom") : "", busyTo: one("hasBusy") === "Yes" ? one("busyTo") : "",
+      body: { heightCm: sn.heightCm || null, weightKg: sn.weightKg || null }, goals: (sn.goals || []).slice(0, 5), workout: sn.todaysWorkout && sn.todaysWorkout.name,
+    });
     setBusy(false);
     if (!res.ok) { setError(res.error); return; }
     const items = (Array.isArray(res.data && res.data.habits) ? res.data.habits : []).slice(0, 8)
-      .map((h, i) => ({ key: i, name: String(h.name || "").slice(0, 50), cat: ["Health", "Fitness", "Mind", "Study", "Sleep", "Work", "Social"].includes(h.category) ? h.category : "Other", time: validTime(h.time) ? h.time : "" })).filter((h) => h.name);
+      .map((h, i) => ({ key: i, name: String(h.name || "").slice(0, 50), cat: ["Health", "Fitness", "Mind", "Study", "Sleep", "Work", "Social"].includes(h.category) ? h.category : "Other", time: validTime(h.time) ? h.time : "" })).filter((h) => h.name)
+      .sort((x, y) => String(x.time || "99").localeCompare(String(y.time || "99")));
     if (!items.length) setError("AI didn't return any habits. Try again.");
     else setSay(`Here are ${items.length} habits for you: ${items.slice(0, 4).map((h) => h.name).join(", ")}${items.length > 4 ? " and more" : ""}. Change any name or time, remove the ones you do not want, then add them.`);
     setList(items);
