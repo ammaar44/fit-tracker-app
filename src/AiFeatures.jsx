@@ -885,7 +885,7 @@ const HABIT_QS = [
   { id: "time", label: "Time available per day", options: ["15 min", "30 min", "1 hour", "2 hours or more"] },
   { id: "effort", label: "Effort level", options: ["Easy start", "Balanced", "Challenging"] },
   { id: "when", label: "Best times of day", multi: true, options: ["Morning", "Afternoon", "Evening", "Night"] },
-  { id: "count", label: "Number of habits", options: ["3", "5", "8"] },
+  { id: "count", label: "Number of habits", options: ["3", "5", "8", "10", "12", "15", "20"] },
   { id: "busy", label: "How busy are your days?", options: ["Very busy", "Normal", "Flexible"] },
 ];
 const TT_QS = [
@@ -971,7 +971,7 @@ export function HabitPlanner({ theme, ctx, habits, addHabits }) {
     });
     setBusy(false);
     if (!res.ok) { setError(res.error); return; }
-    const items = (Array.isArray(res.data && res.data.habits) ? res.data.habits : []).slice(0, 8)
+    const items = (Array.isArray(res.data && res.data.habits) ? res.data.habits : []).slice(0, 20)
       .map((h, i) => ({ key: i, name: String(h.name || "").slice(0, 50), cat: ["Health", "Fitness", "Mind", "Study", "Sleep", "Work", "Social"].includes(h.category) ? h.category : "Other", time: validTime(h.time) ? h.time : "" })).filter((h) => h.name)
       .sort((x, y) => String(x.time || "99").localeCompare(String(y.time || "99")));
     if (!items.length) setError("AI didn't return any habits. Try again.");
