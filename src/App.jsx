@@ -68,6 +68,7 @@ function niceDate(dateStr) { const d = new Date(dateStr + "T00:00:00"); return d
 
 import { loadJSON, saveJSON } from "./lib/storage";
 import NotifySettings from "./NotifySettings";
+import HabitsPro from "./HabitsPro";
 import { AiTab, ScanMeal, ScanExercise, SmartFocus, FoodBrowser, WorkoutAI, HealthTab, TimetableCard, HabitPlanner, TICK_KINDS } from "./AiFeatures";
 import { callAI } from "./lib/ai";
 
@@ -317,8 +318,8 @@ export default function App() {
     const next = { completed: has ? habitLog.completed.filter(x => x !== id) : [...habitLog.completed, id] };
     setHabitLog(next); saveJSON(`habit-log:${date}`, next); bumpRoutine(date, has ? -1 : 1);
   };
-  const addHabit = (name) => { const next = [...habits, { id: `h${Date.now()}`, name }]; setHabits(next); saveJSON("habits", next); };
-  const addHabits = (list) => { const stamp = Date.now(); const next = [...habits, ...list.map((h, i) => ({ id: `h${stamp}${i}`, name: h.name, ...(h.remindAt ? { remindAt: h.remindAt } : {}) }))]; setHabits(next); saveJSON("habits", next); };
+  const addHabit = (name, extra) => { const next = [...habits, { id: `h${Date.now()}`, name, ...(extra && extra.cat ? { cat: extra.cat } : {}), ...(extra && extra.remindAt ? { remindAt: extra.remindAt } : {}) }]; setHabits(next); saveJSON("habits", next); };
+  const addHabits = (list) => { const stamp = Date.now(); const next = [...habits, ...list.map((h, i) => ({ id: `h${stamp}${i}`, name: h.name, ...(h.cat ? { cat: h.cat } : {}), ...(h.remindAt ? { remindAt: h.remindAt } : {}) }))]; setHabits(next); saveJSON("habits", next); };
   const updateHabit = (id, updates) => { const next = habits.map(h => h.id === id ? { ...h, ...updates } : h); setHabits(next); saveJSON("habits", next); };
   const deleteHabit = (id) => {
     const next = habits.filter(h => h.id !== id); setHabits(next); saveJSON("habits", next);
@@ -905,31 +906,9 @@ function ReminderControl({ theme, value, onChange }) {
 
 /* ---------- HABITS ---------- */
 function HabitsTab({ theme, habits, habitLog, toggleHabit, addHabit, addHabits, updateHabit, deleteHabit, aiCtx, plan, bumpRoutine, setTimetable }) {
-  const [name, setName] = useState("");
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingTop: 4 }}>
-      <Card theme={theme}>
-        <SectionTitle theme={theme} icon={Repeat} right={<span style={{ fontSize: 12, color: theme.muted }}>{habitLog.completed.length}/{habits.length} today</span>}>Daily habits</SectionTitle>
-        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          {habits.map(h => {
-            const done = habitLog.completed.includes(h.id);
-            return <div key={h.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 4px", flexWrap: "wrap", gap: 6 }}>
-              <div onClick={() => toggleHabit(h.id)} style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}>
-                <div style={{ width: 20, height: 20, borderRadius: 6, border: `1.5px solid ${done ? theme.accent : theme.border}`, background: done ? theme.accent : "transparent", display: "flex", alignItems: "center", justifyContent: "center" }}>{done && <Check size={13} color="#fff" />}</div>
-                <span style={{ fontSize: 14, textDecoration: done ? "line-through" : "none", color: done ? theme.muted : theme.text }}>{h.name}</span>
-              </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <ReminderControl theme={theme} value={h.remindAt} onChange={(v) => updateHabit(h.id, { remindAt: v })} />
-                <IconBtn theme={theme} danger onClick={() => deleteHabit(h.id)}><Trash2 size={12} /></IconBtn>
-              </div>
-            </div>;
-          })}
-        </div>
-        <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-          <input style={inputStyleBase(theme)} placeholder="New habit e.g. Drink water first thing" value={name} onChange={e => setName(e.target.value)} />
-          <button disabled={!name} onClick={() => { addHabit(name); setName(""); }} style={{ padding: "9px 14px", borderRadius: 8, border: "none", background: theme.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: name ? "pointer" : "not-allowed", opacity: name ? 1 : 0.5 }}>Add</button>
-        </div>
-      </Card>
+      <HabitsPro theme={theme} habits={habits} habitLog={habitLog} toggleHabit={toggleHabit} addHabit={addHabit} updateHabit={updateHabit} deleteHabit={deleteHabit} ReminderControl={ReminderControl} />
       <HabitPlanner theme={theme} ctx={aiCtx} habits={habits} addHabits={addHabits} />
       <TimetableCard theme={theme} ctx={aiCtx} plan={plan} onTick={bumpRoutine} onSaved={setTimetable} />
     </div>

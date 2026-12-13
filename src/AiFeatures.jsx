@@ -958,7 +958,7 @@ export function HabitPlanner({ theme, ctx, habits, addHabits }) {
     setBusy(false);
     if (!res.ok) { setError(res.error); return; }
     const items = (Array.isArray(res.data && res.data.habits) ? res.data.habits : []).slice(0, 8)
-      .map((h, i) => ({ key: i, name: String(h.name || "").slice(0, 40), time: validTime(h.time) ? h.time : "" })).filter((h) => h.name);
+      .map((h, i) => ({ key: i, name: String(h.name || "").slice(0, 50), cat: ["Health", "Fitness", "Mind", "Study", "Sleep", "Work", "Social"].includes(h.category) ? h.category : "Other", time: validTime(h.time) ? h.time : "" })).filter((h) => h.name);
     if (!items.length) setError("AI didn't return any habits. Try again.");
     else setSay(`Here are ${items.length} habits for you: ${items.slice(0, 4).map((h) => h.name).join(", ")}${items.length > 4 ? " and more" : ""}. Change any name or time, remove the ones you do not want, then add them.`);
     setList(items);
@@ -982,7 +982,7 @@ export function HabitPlanner({ theme, ctx, habits, addHabits }) {
               <IconBtn theme={theme} danger onClick={() => setList(list.filter((x) => x.key !== h.key))}><X size={12} /></IconBtn>
             </div>
           ))}
-          {list.length > 0 && <PrimaryBtn theme={theme} onClick={() => { addHabits(list.map((h) => ({ name: h.name.trim(), remindAt: validTime(h.time) ? h.time : null })).filter((h) => h.name)); setList([]); setOpen(false); }}>Add {list.length} habits (with reminders)</PrimaryBtn>}
+          {list.length > 0 && <PrimaryBtn theme={theme} onClick={() => { addHabits(list.map((h) => ({ name: h.name.trim(), cat: h.cat, remindAt: validTime(h.time) ? h.time : null })).filter((h) => h.name)); setList([]); setOpen(false); }}>Add {list.length} habits (with reminders)</PrimaryBtn>}
         </div>
       )}
     </Card>
