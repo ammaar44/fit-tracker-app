@@ -60,7 +60,7 @@ ${JSON_ONLY}
 Schema: {"summary": string (max 20 words), "habits": [{"name": string (max 50 chars), "time": "HH:MM", "category": "Health"|"Fitness"|"Mind"|"Study"|"Sleep"|"Work"|"Social"}]}
 How to think (do this silently, then output JSON):
 1. Find the person's real goal ("mainGoal", "focus areas") and their biggest obstacles ("struggle", "quit"). Every habit must clearly serve one of them. No generic filler.
-2. Respect their life: never place a habit inside "busyHours" unless it takes under 5 minutes (a quick habit like water or stretching is fine); use the free windows and their "best times of day". Total minutes of all habits must fit "Time available per day". "Effort level": Easy start = 2 to 10 min habits, Balanced = 10 to 25, Challenging = 20 to 45 but realistic.
+2. Respect their life: never place a habit inside "busyHours" or "tuitionOrOnlineClasses" unless it takes under 5 minutes (a quick habit like water or stretching is fine); use the free windows and their "best times of day". Total minutes of all habits must fit "Time available per day". "Effort level": Easy start = 2 to 10 min habits, Balanced = 10 to 25, Challenging = 20 to 45 but realistic.
 3. Make each habit a precise action with an amount or duration and a trigger moment (e.g. "After waking: drink 500 ml water", "Study 25 min, phone in another room", "10 min walk after lunch", "Plan tomorrow's top 3 tasks", "Screens off 30 min before bed"). Name max 50 characters, start with a verb.
 4. Spread them across the whole day between wakeTime and sleepTime, at least 45 minutes apart (at least 20 minutes apart when there are more than 10 habits; some tiny habits may share a time slot), in time order. Include one calm wind-down habit 30 to 60 minutes before sleepTime, and at most one nutrition habit and one water habit (two of each when there are more than 10 habits).
 5. Use the exact count asked in answers "Number of habits" (if "no preference", choose 5 to 7; up to 20 is allowed, and with many habits make most of them tiny and quick so the day stays realistic). Do not repeat or rephrase anything in "existingHabits". If "quit" is given, add a replacement habit that beats the bad habit.
@@ -176,7 +176,7 @@ export function buildRequest(data) {
     case "habits": {
       const input = ctxJson({
         wakeTime: data.wakeTime, sleepTime: data.sleepTime, age: data.age, body: data.body, role: cap(data.role, 40), mainGoal: cap(data.mainGoal, 200),
-        busyHours: data.busyFrom && data.busyTo ? `${cap(data.busyFrom, 5)}-${cap(data.busyTo, 5)}` : null, mode: cap(data.mode, 40), quit: cap(data.quit, 200),
+        busyHours: data.busyFrom && data.busyTo ? `${cap(data.busyFrom, 5)}-${cap(data.busyTo, 5)}` : null, tuitionOrOnlineClasses: data.tuitionFrom && data.tuitionTo ? `${cap(data.tuitionFrom, 5)}-${cap(data.tuitionTo, 5)}` : null, mode: cap(data.mode, 40), quit: cap(data.quit, 200),
         answers: data.answers, anythingElse: cap(data.anythingElse, 300), existingHabits: data.existing, goalsInApp: data.goals, todaysWorkout: cap(data.workout, 80),
       });
       return { models: smartModels(), think: "low", maxOut: 3000, system, contents: [{ role: "user", parts: [{ text: `Person's details (JSON): ${input}` }] }], json: true, bucket: "other" };

@@ -912,6 +912,9 @@ const HABIT_IV = [
   { id: "hasBusy", type: "choice", label: "Do you have fixed class or work hours?", options: ["Yes", "No"] },
   { id: "busyFrom", type: "time", label: "When do they start?", def: "09:00", when: (a) => (a.hasBusy || [])[0] === "Yes" },
   { id: "busyTo", type: "time", label: "When do they end?", def: "17:00", when: (a) => (a.hasBusy || [])[0] === "Yes" },
+  { id: "hasTuition", type: "choice", label: "Do you have tuition or online classes after school or college?", options: ["Yes", "No"], when: (a) => /student/i.test((a.role || [])[0] || "") },
+  { id: "tutFrom", type: "time", label: "When do they start?", def: "17:00", when: (a) => /student/i.test((a.role || [])[0] || "") && (a.hasTuition || [])[0] === "Yes" },
+  { id: "tutTo", type: "time", label: "When do they end?", def: "19:00", when: (a) => /student/i.test((a.role || [])[0] || "") && (a.hasTuition || [])[0] === "Yes" },
   { id: "mainGoal", type: "choice", label: "What is the ONE thing you want most right now?", options: ["Lose weight", "Build muscle", "Score better in studies", "More energy", "Better sleep", "Less stress", "Be more disciplined", "Build a career skill"] },
   { id: "mode", type: "choice", label: "What do you want to do?", options: ["Build good habits", "Quit bad habits", "Both"] },
   { id: "quit", type: "text", label: "Which bad habit do you want to quit?", placeholder: "e.g. late-night phone, junk food, smoking", when: (a) => (a.mode || [])[0] !== "Build good habits" },
@@ -967,6 +970,7 @@ export function HabitPlanner({ theme, ctx, habits, addHabits }) {
       wakeTime: one("wake") || wake, sleepTime: one("sleep") || sleep, answers: answerMap(HABIT_QS, o || answers), anythingElse: String(o && o.extra != null ? o.extra : goals).slice(0, 300),
       existing: habits.map((h) => h.name).slice(0, 20), age: ctx && ctx.age, role: one("role"), mainGoal: one("mainGoal"), mode: one("mode"), quit: one("quit"),
       busyFrom: one("hasBusy") === "Yes" ? one("busyFrom") : "", busyTo: one("hasBusy") === "Yes" ? one("busyTo") : "",
+      tuitionFrom: one("hasTuition") === "Yes" ? one("tutFrom") : "", tuitionTo: one("hasTuition") === "Yes" ? one("tutTo") : "",
       body: { heightCm: sn.heightCm || null, weightKg: sn.weightKg || null }, goals: (sn.goals || []).slice(0, 5), workout: sn.todaysWorkout && sn.todaysWorkout.name,
     });
     setBusy(false);
